@@ -1,5 +1,6 @@
-const READER_CROP_MAX_EDGE_FRACTION: number = 0.35
-const READER_CROP_MIN_RETAINED_FRACTION: number = 0.25
+// Both pixel detectors use the same scan and retention bounds. Their sampling rules are independent.
+export const READER_CROP_MAX_EDGE_FRACTION: number = 0.35
+export const READER_CROP_MIN_RETAINED_FRACTION: number = 0.25
 const READER_CROP_EDGE_SAMPLE_COUNT: number = 5
 const READER_CROP_EDGE_SAMPLE_MAJORITY: number = 3
 const READER_CROP_STRUCTURAL_CONTENT_RUN: number = 2

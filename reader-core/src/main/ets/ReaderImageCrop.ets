@@ -1,7 +1,6 @@
 import { ReaderDisplayPart } from './ReaderDisplayMap'
+import { READER_CROP_MAX_EDGE_FRACTION, READER_CROP_MIN_RETAINED_FRACTION } from './ReaderPageCropBounds'
 
-const READER_CROP_MAX_EDGE_FRACTION: number = 0.35
-const READER_CROP_MIN_RETAINED_FRACTION: number = 0.25
 const READER_CROP_LINE_CONTENT_FRACTION: number = 0.01
 
 enum ReaderImageBackgroundKind {

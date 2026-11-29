@@ -2,6 +2,10 @@ import { image } from '@kit.ImageKit'
 import { FrameCallback, UIUtils } from '@kit.ArkUI'
 import { ReaderEntryRect, ReaderEntryTransition } from './ReaderEntryTransition'
 
+const ENTRY_PREVIEW_TRAVEL_MS: number = 280
+const ENTRY_PREVIEW_ARRIVAL_MS: number = 140
+const ENTRY_PREVIEW_ORIGINAL_REVEAL_MS: number = 140
+
 /** Borrowed host geometry and pixels only; shared UI owns preview rendering. */
 export class ReaderOpeningPreview {
   readonly pixels: image.PixelMap
@@ -107,10 +111,10 @@ export struct ReaderEntryPreview {
       const scale = Math.min(previewFrame.width / this.source.rect.width, previewFrame.height / this.source.rect.height)
       const epoch = ++this.epoch
       this.entry.beginMove()
-      this.getUIContext().animateTo({ duration: 280, curve: Curve.FastOutSlowIn,
+      this.getUIContext().animateTo({ duration: ENTRY_PREVIEW_TRAVEL_MS, curve: Curve.FastOutSlowIn,
         onFinish: (): void => {
           if (!this.mounted || epoch !== this.epoch || this.entry.phase !== 'moving') return
-          this.getUIContext().animateTo({ duration: 140, curve: Curve.Linear }, (): void => { this.entry.arrived() })
+          this.getUIContext().animateTo({ duration: ENTRY_PREVIEW_ARRIVAL_MS, curve: Curve.Linear }, (): void => { this.entry.arrived() })
           this.advance()
         },
       }, (): void => {
@@ -136,7 +140,7 @@ export struct ReaderEntryPreview {
         })
         return
       }
-      this.getUIContext().animateTo({ duration: 140, curve: Curve.Linear,
+      this.getUIContext().animateTo({ duration: ENTRY_PREVIEW_ORIGINAL_REVEAL_MS, curve: Curve.Linear,
         onFinish: (): void => {
           if (this.mounted && epoch === this.epoch) this.entry.finish()
         },

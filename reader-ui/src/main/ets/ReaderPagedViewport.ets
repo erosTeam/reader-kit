@@ -5,7 +5,7 @@ import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderDisplayPolicy, ReaderAsset
 import { ReaderViewportGeometry, ReaderViewportTransform } from '@reader-kit/core'
 import { ReaderFailurePanel } from './ReaderFailurePanel'
 import { ReaderAssetNoticePanel } from './ReaderAssetNoticePanel'
-import { ReaderTapSequence } from './ReaderTapSequence'
+import { READER_DOUBLE_TAP_ZOOM_DURATION_MS, ReaderTapSequence } from './ReaderTapSequence'
 import { ReaderTapArbiter, ReaderTapPoint } from './ReaderTapArbiter'
 import { ReaderEntryRect, ReaderEntryTarget, ReaderEntryTransition } from './ReaderEntryTransition'
 import { FrameCallback } from '@kit.ArkUI'
@@ -371,14 +371,14 @@ export struct ReaderPagedViewport {
     this.zoomAnimating = true
     // Even duration 0 flushes ArkUI layout. Like continuous reading, start
     // an animation only for a real double tap, outside normal page updates.
-    this.getUIContext().animateTo({ duration: 180, curve: Curve.FastOutSlowIn }, (): void => {
+    this.getUIContext().animateTo({ duration: READER_DOUBLE_TAP_ZOOM_DURATION_MS, curve: Curve.FastOutSlowIn }, (): void => {
       this.setZoomState(target === 1 ? new ReaderViewportTransform() : this.zoomState.zoom(geometry, target, x, y))
     })
     this.animationTimer = setTimeout((): void => {
       this.animationTimer = 0
       this.zoomAnimating = false
       this.logTransform('double-tap')
-    }, 180)
+    }, READER_DOUBLE_TAP_ZOOM_DURATION_MS)
   }
 
   private beginPinch(event?: GestureEvent): void {

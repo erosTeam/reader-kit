@@ -1,6 +1,11 @@
 import { ColorMetrics } from '@kit.ArkUI'
 import { READER_ENHANCEMENT_ACTIVE_ALPHA, readerEnhancementContentColor } from './ReaderEnhancementContrast'
 
+const ENHANCEMENT_STATUS_ICON_SIZE: number = 14
+const ENHANCEMENT_STATUS_BUTTON_SIZE: number = 22
+const ENHANCEMENT_STATUS_IDLE_OPACITY: number = 0.78
+const ENHANCEMENT_STATUS_DISABLED_OPACITY: number = 0.39
+
 /** Hosts own processors; reader-kit shows only current presentation state. */
 @ComponentV2
 export struct ReaderEnhancementStatus {
@@ -34,18 +39,19 @@ export struct ReaderEnhancementStatus {
   @Builder
   private BadgeContents() {
     if (this.enhancementEnabled && this.processing) {
-      LoadingProgress().width(14).height(14).color(this.activeInk())
+      LoadingProgress().width(ENHANCEMENT_STATUS_ICON_SIZE).height(ENHANCEMENT_STATUS_ICON_SIZE).color(this.activeInk())
     } else {
-      SymbolGlyph($r('sys.symbol.AI_hd_rectangle')).fontSize(14)
+      SymbolGlyph($r('sys.symbol.AI_hd_rectangle')).fontSize(ENHANCEMENT_STATUS_ICON_SIZE)
         .fontColor([this.active() ? this.activeInk() : Color.White])
-        .opacity(this.active() ? 1 : this.enhancementEnabled ? 0.78 : 0.39)
+        .opacity(this.active() ? 1 : this.enhancementEnabled ? ENHANCEMENT_STATUS_IDLE_OPACITY : ENHANCEMENT_STATUS_DISABLED_OPACITY)
     }
   }
 
   build() {
     if (this.sessionToggleAvailable) {
       Stack({ alignContent: Alignment.Center }) { this.BadgeContents() }
-        .width(22).height(22).borderRadius(11)
+        .width(ENHANCEMENT_STATUS_BUTTON_SIZE).height(ENHANCEMENT_STATUS_BUTTON_SIZE)
+        .borderRadius(ENHANCEMENT_STATUS_BUTTON_SIZE / 2)
         .backgroundColor(this.active() ? this.activeFill() : '#26000000')
         .hitTestBehavior(HitTestMode.Block)
         .priorityGesture(GestureGroup(GestureMode.Exclusive,
@@ -58,7 +64,8 @@ export struct ReaderEnhancementStatus {
         .id('rkit-enhancement-status')
     } else {
       Stack({ alignContent: Alignment.Center }) { this.BadgeContents() }
-        .width(22).height(22).borderRadius(11)
+        .width(ENHANCEMENT_STATUS_BUTTON_SIZE).height(ENHANCEMENT_STATUS_BUTTON_SIZE)
+        .borderRadius(ENHANCEMENT_STATUS_BUTTON_SIZE / 2)
         .backgroundColor(this.active() ? this.activeFill() : '#26000000')
         .hitTestBehavior(this.toggleAvailable ? HitTestMode.Block : HitTestMode.None)
         .enabled(this.toggleAvailable)

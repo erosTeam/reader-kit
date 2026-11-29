@@ -9,6 +9,9 @@ export const READER_TAP_MOVE_TOLERANCE: number = 8
  * tap. The legacy readers each suppress the tap themselves once the finger travels
  * past a small tolerance; this keeps the shared reader equivalent.
  */
+// Keep the double-tap zoom transaction and gesture lock in sync in both layouts.
+export const READER_DOUBLE_TAP_ZOOM_DURATION_MS: number = 180
+
 export class ReaderTapSequence {
   private suppressed: boolean = false
   private moved: boolean = false

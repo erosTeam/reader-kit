@@ -1,7 +1,7 @@
 import { ReaderImageEffects, ReaderImageEffectsLayer } from './ReaderImageEffects'
 import { ReaderPagedFrame, ReaderFragment, ReaderViewportGeometry, ReaderViewportTransform } from '@reader-kit/core'
 import { ReaderPagedDecode, ReaderPagedImage } from './ReaderPagedViewport'
-import { ReaderTapSequence } from './ReaderTapSequence'
+import { READER_DOUBLE_TAP_ZOOM_DURATION_MS, ReaderTapSequence } from './ReaderTapSequence'
 import { ReaderTapArbiter, ReaderTapPoint } from './ReaderTapArbiter'
 import { ReaderEntryTransition } from './ReaderEntryTransition'
 import { ReaderContinuousEntryPosition } from './ReaderContinuousEntryPosition'
@@ -188,7 +188,7 @@ export struct ReaderContinuousZoomImage {
     this.animating = true
     // A zero-duration animation still flushes pending layout on ArkUI. Start
     // this transaction only for a real double tap, never for a new List row.
-    this.getUIContext().animateTo({ duration: 180, curve: Curve.FastOutSlowIn }, (): void => {
+    this.getUIContext().animateTo({ duration: READER_DOUBLE_TAP_ZOOM_DURATION_MS, curve: Curve.FastOutSlowIn }, (): void => {
       this.imageTransform = target === 1 ? new ReaderViewportTransform() : this.imageTransform.zoom(geometry, target,
         x, y)
     })
@@ -199,7 +199,7 @@ export struct ReaderContinuousZoomImage {
       this.animating = false
       this.publishLock()
       this.log('double-tap')
-    }, 180)
+    }, READER_DOUBLE_TAP_ZOOM_DURATION_MS)
   }
 
   private beginPinch(event?: GestureEvent): void {

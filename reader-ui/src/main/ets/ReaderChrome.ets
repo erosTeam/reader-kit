@@ -11,6 +11,11 @@ import { readerElementKey } from './ReaderElementKey'
 import { ReaderEnhancementStatus } from './ReaderEnhancementStatus'
 import { ReaderTitleParams } from './ReaderTitleParams'
 
+const CHROME_ACTION_TOUCH_SIZE: number = 44
+const CHROME_ACTION_SYMBOL_SIZE: number = 22
+const CHROME_SHOW_DURATION_MS: number = 240
+const CHROME_HIDE_DURATION_MS: number = 200
+
 export type ReaderRuntimePolicyIntent = 'layout' | 'direction' | 'reading_mode' | 'spread_layout' |
   'first_page_alone' | 'split_wide_pages'
 
@@ -160,7 +165,7 @@ export struct ReaderChrome {
       this.chromeLayerVisible = true
       const startFadeIn = (): void => {
         if (epoch !== this.fadeEpoch || !this.visible) return
-        this.getUIContext().animateTo({ duration: 240, curve: Curve.EaseOut }, (): void => {
+        this.getUIContext().animateTo({ duration: CHROME_SHOW_DURATION_MS, curve: Curve.EaseOut }, (): void => {
           this.chromeOpacity = 1
         })
       }
@@ -185,7 +190,7 @@ export struct ReaderChrome {
       this.getUIContext().postFrameCallback(new ReaderChromeFadeFrame((): void => {
         if (epoch !== this.fadeEpoch || this.visible) return
         this.getUIContext().animateTo({
-          duration: 200,
+          duration: CHROME_HIDE_DURATION_MS,
           curve: Curve.EaseIn,
           onFinish: (): void => {
             if (epoch === this.fadeEpoch && !this.visible) {
@@ -674,9 +679,9 @@ export struct ReaderChrome {
       })
     } else if (this.autoReadAvailable) {
       Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.clock')).fontSize(22)
+        SymbolGlyph($r('sys.symbol.clock')).fontSize(CHROME_ACTION_SYMBOL_SIZE)
           .fontColor([this.autoReadEnabled ? this.accent : Color.White])
-      }.width(44).height(44).backgroundColor(Color.Transparent)
+      }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
         .enabled(this.active && (this.autoReadEnabled ||
           this.snapshot.phase === 'ready' && this.snapshot.displayCount > 1))
         .id('rkit-auto-read')
@@ -688,9 +693,9 @@ export struct ReaderChrome {
   @Builder
   private ThumbnailControl() {
     Button({ type: ButtonType.Circle }) {
-      SymbolGlyph($r('sys.symbol.rectangle_grid_2x1')).fontSize(22)
+      SymbolGlyph($r('sys.symbol.rectangle_grid_2x1')).fontSize(CHROME_ACTION_SYMBOL_SIZE)
         .fontColor([this.thumbnailsVisible ? this.accent : Color.White])
-    }.width(44).height(44).backgroundColor(Color.Transparent)
+    }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
       .enabled(this.active && this.snapshot.phase === 'ready')
       .id('rkit-toggle-thumbnails').accessibilityText($r('app.string.rkit_thumbnail'))
       .onClick(this.onThumbnails)
@@ -717,9 +722,9 @@ export struct ReaderChrome {
   private SpreadShiftControl() {
     if (this.snapshot.policy.layout === 'spread') {
       Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.transfer')).fontSize(22)
+        SymbolGlyph($r('sys.symbol.transfer')).fontSize(CHROME_ACTION_SYMBOL_SIZE)
           .fontColor([this.snapshot.canShiftSpread ? Color.White : $r('sys.color.font_tertiary')])
-      }.width(44).height(44).backgroundColor(Color.Transparent)
+      }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
         .enabled(this.active && this.snapshot.canShiftSpread)
         .id('rkit-shift-spread').accessibilityText($r('app.string.rkit_shift_spread'))
         .onClick((): void => {
@@ -732,9 +737,9 @@ export struct ReaderChrome {
   @Builder
   private SpreadToggleControl() {
     Button({ type: ButtonType.Circle }) {
-      SymbolGlyph($r('sys.symbol.book')).fontSize(22)
+      SymbolGlyph($r('sys.symbol.book')).fontSize(CHROME_ACTION_SYMBOL_SIZE)
         .fontColor([this.snapshot.policy.layout === 'spread' ? this.accent : Color.White])
-    }.width(44).height(44).backgroundColor(Color.Transparent)
+    }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
       .enabled(this.active && this.snapshot.phase === 'ready' && this.snapshot.policy.layout !== 'continuous')
       .id('rkit-toggle-spread').accessibilityText($r('app.string.rkit_spread'))
       .onClick((): void => { this.setLayout(this.snapshot.policy.layout === 'spread' ? 'single' : 'spread') })
@@ -745,8 +750,8 @@ export struct ReaderChrome {
       Stack({ alignContent: Alignment.Center }) {
         Row() {
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(22).fontColor([Color.White])
-          }.width(44).height(44).backgroundColor(Color.Transparent)
+            SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(CHROME_ACTION_SYMBOL_SIZE).fontColor([Color.White])
+          }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
             .id('rkit-close').accessibilityText($r('app.string.rkit_close'))
             .onClick((): void => { this.onClose() })
           if (this.hostTitleControlAvailable) {
@@ -771,26 +776,26 @@ export struct ReaderChrome {
           if (this.shareAvailable && !this.appearance.mediaActionsInMenu) {
             Button({ type: ButtonType.Circle }) {
               if (this.shareBusy) {
-                LoadingProgress().width(22).height(22).color(Color.White)
+                LoadingProgress().width(CHROME_ACTION_SYMBOL_SIZE).height(CHROME_ACTION_SYMBOL_SIZE).color(Color.White)
               } else {
-                SymbolGlyph($r('sys.symbol.share')).fontSize(22).fontColor([Color.White])
+                SymbolGlyph($r('sys.symbol.share')).fontSize(CHROME_ACTION_SYMBOL_SIZE).fontColor([Color.White])
               }
-            }.width(44).height(44).backgroundColor(Color.Transparent)
+            }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
               .id('rkit-share-image').accessibilityText($r('app.string.rkit_share_image'))
               .enabled(this.active && this.snapshot.phase === 'ready' && !this.shareBusy && !this.saveBusy && !this.snapshot.originalPreparing)
               .onClick(this.onShare)
           }
           if (this.hostSettingsAvailable) {
             Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(22).fontColor([Color.White])
-            }.width(44).height(44).backgroundColor(Color.Transparent)
+              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(CHROME_ACTION_SYMBOL_SIZE).fontColor([Color.White])
+            }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
               .id('rkit-host-settings').accessibilityText($r('app.string.rkit_host_settings'))
               .enabled(this.active && (this.snapshot.phase === 'ready' || this.snapshot.phase === 'failed'))
               .onClick(this.onHostSettings)
           } else {
             Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(22).fontColor([Color.White])
-            }.width(44).height(44).backgroundColor(Color.Transparent)
+              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(CHROME_ACTION_SYMBOL_SIZE).fontColor([Color.White])
+            }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
               .id('rkit-runtime-settings').accessibilityText($r('app.string.rkit_runtime_settings'))
               .enabled(this.active && this.snapshot.phase === 'ready')
               .bindMenu(this.RuntimeMenu, {
@@ -803,11 +808,11 @@ export struct ReaderChrome {
             this.hostActions.length > 0) {
             Button({ type: ButtonType.Circle }) {
               if (this.informationPreparing) {
-                LoadingProgress().width(22).height(22).color(Color.White)
+                LoadingProgress().width(CHROME_ACTION_SYMBOL_SIZE).height(CHROME_ACTION_SYMBOL_SIZE).color(Color.White)
               } else {
-                SymbolGlyph($r('sys.symbol.dot_grid_2x2')).fontSize(22).fontColor([Color.White])
+                SymbolGlyph($r('sys.symbol.dot_grid_2x2')).fontSize(CHROME_ACTION_SYMBOL_SIZE).fontColor([Color.White])
               }
-            }.width(44).height(44).backgroundColor(Color.Transparent)
+            }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
               .margin({ left: this.appearance.topActionSpacing })
               .id('rkit-more').accessibilityText($r('app.string.rkit_more'))
               .enabled(this.active && this.snapshot.phase === 'ready' && (this.reloadAvailable || this.zoomResetAvailable ||
@@ -896,11 +901,11 @@ export struct ReaderChrome {
           if (this.saveAvailable && !this.appearance.mediaActionsInMenu) {
             Button({ type: ButtonType.Circle }) {
               if (this.saveBusy) {
-                LoadingProgress().width(22).height(22).color(Color.White)
+                LoadingProgress().width(CHROME_ACTION_SYMBOL_SIZE).height(CHROME_ACTION_SYMBOL_SIZE).color(Color.White)
               } else {
-                SymbolGlyph($r('sys.symbol.arrow_down_to_line')).fontSize(22).fontColor([Color.White])
+                SymbolGlyph($r('sys.symbol.arrow_down_to_line')).fontSize(CHROME_ACTION_SYMBOL_SIZE).fontColor([Color.White])
               }
-            }.width(44).height(44).backgroundColor(Color.Transparent)
+            }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
               .id('rkit-save-image').accessibilityText($r('app.string.rkit_save_image'))
               .enabled(this.active && !this.saveBusy && !this.shareBusy && !this.informationBusy && !this.snapshot.originalPreparing &&
                 (this.saveTarget('current') !== null || this.saveTarget('left') !== null || this.saveTarget('right') !== null))
@@ -915,12 +920,12 @@ export struct ReaderChrome {
           if (this.originalAvailable) {
             Button({ type: ButtonType.Circle }) {
               if (this.snapshot.originalPreparing) {
-                LoadingProgress().width(22).height(22).color(this.accent)
+                LoadingProgress().width(CHROME_ACTION_SYMBOL_SIZE).height(CHROME_ACTION_SYMBOL_SIZE).color(this.accent)
               } else {
-                SymbolGlyph($r('sys.symbol.arrow_outward_and_rectangle')).fontSize(22)
+                SymbolGlyph($r('sys.symbol.arrow_outward_and_rectangle')).fontSize(CHROME_ACTION_SYMBOL_SIZE)
                   .fontColor([this.snapshot.frames.some(frame => frame.asset.variant === 'original') ? this.accent : Color.White])
               }
-            }.width(44).height(44).backgroundColor(Color.Transparent)
+            }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
               .id('rkit-original-image').accessibilityText($r('app.string.rkit_original'))
               .enabled(this.active && !this.snapshot.originalPreparing && !this.saveBusy && !this.shareBusy &&
                 !this.informationBusy && this.snapshot.frames.some(frame => this.canOriginal(frame)))
@@ -957,8 +962,8 @@ export struct ReaderChrome {
             Button({ type: ButtonType.Circle }) {
               SymbolGlyph(this.snapshot.policy.layout === 'continuous' || this.snapshot.policy.pagingAxis === 'vertical' ?
                 $r('sys.symbol.scroll_vertical') :
-                this.snapshot.policy.direction === 'rtl' ? $r('sys.symbol.arrow_left_and_square') : $r('sys.symbol.arrow_right_and_square')).fontSize(22).fontColor([Color.White])
-            }.width(44).height(44).backgroundColor(Color.Transparent)
+                this.snapshot.policy.direction === 'rtl' ? $r('sys.symbol.arrow_left_and_square') : $r('sys.symbol.arrow_right_and_square')).fontSize(CHROME_ACTION_SYMBOL_SIZE).fontColor([Color.White])
+            }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
               .enabled(this.active && this.snapshot.phase === 'ready')
               .id('rkit-reading-mode').accessibilityText($r('app.string.rkit_runtime_settings'))
               .bindMenu(this.RuntimeMenu, {

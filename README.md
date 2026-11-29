@@ -27,6 +27,11 @@ crop caching belong to `ReaderFileCropService` in reader-ui; strength-aware pure
 detection and source-size bounds belong to reader-core. Hosts provide retained
 files/asset identities and their existing strength preference. The host crop model
 and service exports are compatibility names only, including retained Legacy paths.
+Both detectors share the same scan and retention bounds in reader-core.
+Their sampling rules and the existing strength mapping stay independent.
+Double-tap zoom uses one animation duration and gesture-lock delay across
+paged and continuous layouts. Other animation durations belong to the
+components that own their respective transitions.
 
 Temporarily hiding an enhanced image keeps its completed recipe within the
 current resource window. Restoring that recipe does not restart enhancement.

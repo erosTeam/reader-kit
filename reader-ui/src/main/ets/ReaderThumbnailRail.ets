@@ -3,6 +3,12 @@ import { ReaderPagedSession, ReaderPagedSnapshot, ReaderThumbnailWindow, ReaderT
 import { ReaderPagedImage } from './ReaderPagedViewport'
 import { readerElementKey } from './ReaderElementKey'
 
+const THUMBNAIL_RAIL_GAP: number = 8
+const THUMBNAIL_RAIL_END_INSET: number = 16
+const THUMBNAIL_IMAGE_RADIUS: number = 8
+const THUMBNAIL_RETRY_TOUCH_SIZE: number = 44
+const THUMBNAIL_STATE_SYMBOL_SIZE: number = 22
+
 @ObservedV2
 class ThumbnailCell {
   readonly index: number
@@ -100,7 +106,7 @@ export struct ReaderThumbnailRail {
   }
 
   build() {
-    List({ space: 8, initialIndex: this.initialIndex, scroller: this.scroller }) {
+    List({ space: THUMBNAIL_RAIL_GAP, initialIndex: this.initialIndex, scroller: this.scroller }) {
       LazyForEach(this.source, (cell: ThumbnailCell) => {
         ListItem() {
           ReaderThumbnailRailTile({
@@ -116,8 +122,8 @@ export struct ReaderThumbnailRail {
             onRetry: (slot: number, request: number): void => { void this.resources?.retry(slot, request) },
           })
         }.margin({
-          left: (this.renderedSnapshot.policy.direction === 'rtl' ? cell.index === this.source.totalCount() - 1 : cell.index === 0) ? 16 : 0,
-          right: (this.renderedSnapshot.policy.direction === 'rtl' ? cell.index === 0 : cell.index === this.source.totalCount() - 1) ? 16 : 0,
+          left: (this.renderedSnapshot.policy.direction === 'rtl' ? cell.index === this.source.totalCount() - 1 : cell.index === 0) ? THUMBNAIL_RAIL_END_INSET : 0,
+          right: (this.renderedSnapshot.policy.direction === 'rtl' ? cell.index === 0 : cell.index === this.source.totalCount() - 1) ? THUMBNAIL_RAIL_END_INSET : 0,
         })
       }, (cell: ThumbnailCell): string => `${cell.index}`)
     }.listDirection(Axis.Horizontal)
@@ -161,8 +167,8 @@ struct ReaderThumbnailRailTile {
           Text($r('app.string.rkit_thumbnail_unavailable')).fontSize(12).fontColor('#99FFFFFF').textAlign(TextAlign.Center)
         } else if (this.frame?.asset.phase === 'failed') {
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(22).fontColor([Color.White])
-          }.width(44).height(44).backgroundColor(Color.Transparent)
+            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(THUMBNAIL_STATE_SYMBOL_SIZE).fontColor([Color.White])
+          }.width(THUMBNAIL_RETRY_TOUCH_SIZE).height(THUMBNAIL_RETRY_TOUCH_SIZE).backgroundColor(Color.Transparent)
             .accessibilityText($r('app.string.rkit_retry')).id(`rkit-thumb-retry-${this.index}`)
             .onClick((): void => {
               if (this.frame !== null) this.onRetry(this.frame.slotId, this.frame.asset.requestId)
@@ -183,11 +189,11 @@ struct ReaderThumbnailRailTile {
             }
           }, (identity: string): string => readerElementKey(identity))
         } else {
-          LoadingProgress().width(22).height(22).color(Color.White)
+          LoadingProgress().width(THUMBNAIL_STATE_SYMBOL_SIZE).height(THUMBNAIL_STATE_SYMBOL_SIZE).color(Color.White)
         }
       }.width('100%').height(118).backgroundColor('#26FFFFFF')
         .border({ width: this.selected ? 2 : 0, color: this.selected ? this.accent : Color.Transparent })
-        .borderRadius(8).clip(true).id(`rkit-thumb-image-${this.index}`)
+        .borderRadius(THUMBNAIL_IMAGE_RADIUS).clip(true).id(`rkit-thumb-image-${this.index}`)
       Text(`${this.index + 1}`).fontSize(12).fontColor(this.selected ? this.accent : Color.White)
         .fontWeight(FontWeight.Medium).maxLines(1).height(18).width('100%').textAlign(TextAlign.Center)
         .id(`rkit-thumb-state-${this.index}-${this.frame?.asset.phase ?? 'pending'}`)
