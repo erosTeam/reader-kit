@@ -64,6 +64,11 @@ default continuous axis for existing hosts. Horizontal continuous uses the same
 native List and source order, fits page height to the viewport, and lets layout
 direction place the leading edge without reversing page indices or chapter order. Its chapter/policy
 check can use `displayPolicyForUnit` without rebuilding the render window.
+A host may supply a width ratio and explicit turn distance for vertical
+continuous reading. The native List retains the whole viewport for gestures and
+owns the image geometry, decode width and reflow. An applied width change keeps
+the visible row and its source-image position. Other callers retain full width
+and the three-quarter viewport step.
 Continuous zoom starts an animation transaction only on double tap. Loading
 and direct gesture transforms apply without opening a layout transaction.
 Loading feedback is display-only and never owns input. The catalog canvas

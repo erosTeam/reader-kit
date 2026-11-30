@@ -9,7 +9,7 @@ import { ReaderPagedSession, ReaderPagedSnapshot, ReaderReadingAnchor, ReaderUni
   ReaderImageShareController, ReaderPagedFrame, ReaderImageInformation,
   ReaderImageSaveController, ReaderImageSaveChoice, ReaderAutoReadController } from '@reader-kit/core'
 import { ReaderPagerCommand, ReaderPagerSurface } from './ReaderPagerSurface'
-import { ReaderContinuousSurface } from './ReaderContinuousSurface'
+import { ReaderContinuousSurface, READER_CONTINUOUS_DEFAULT_TURN_DISTANCE } from './ReaderContinuousSurface'
 import { ReaderChrome, ReaderRuntimePolicyIntent } from './ReaderChrome'
 import { ReaderPageStatus } from './ReaderPageStatus'
 import { ReaderThumbnailRail } from './ReaderThumbnailRail'
@@ -99,6 +99,8 @@ export struct ReaderSurface {
   @Param doubleTapIntervalMs: number = 300
   /** Host-owned visual spacing between continuous pages and separated spread slots. */
   @Param pageGap: number = 0
+  @Param webtoonWidthRatio: number = 1
+  @Param webtoonTurnDistanceRatio: number = READER_CONTINUOUS_DEFAULT_TURN_DISTANCE
   /** Host preference for future cache warming; native render neighbors remain fixed and bounded. */
   @Param preloadDepth: number = 0
   /**
@@ -1137,6 +1139,7 @@ export struct ReaderSurface {
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
             doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
             pageGap: this.pageGap, pageTurnAnimation: this.pageTurnAnimation, input: this.continuousInput,
+            webtoonWidthRatio: this.webtoonWidthRatio, webtoonTurnDistanceRatio: this.webtoonTurnDistanceRatio,
             snapshot: this.state, active: this.active,
             zoomResetCommand: this.zoomResetCommand,
             entryTransition: this.entryTransition,

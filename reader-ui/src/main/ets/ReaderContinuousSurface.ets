@@ -17,6 +17,8 @@ import { ReaderZoomResetCommand } from './ReaderZoomResetCommand'
 import { readerElementKey } from './ReaderElementKey'
 import { ReaderContinuousCellSnapshot, ReaderContinuousCellSnapshots } from './ReaderContinuousCellSnapshot'
 
+export const READER_CONTINUOUS_DEFAULT_TURN_DISTANCE: number = 0.75
+
 type ReaderContinuousBoundaryHandler = (direction: ReaderBoundaryDirection, topology: number,
   navigation: number, edgeKey: string, stillAtEdge: () => boolean) => void
 
@@ -66,6 +68,8 @@ export struct ReaderContinuousSurface {
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
+  @Param webtoonWidthRatio: number = 1
+  @Param webtoonTurnDistanceRatio: number = READER_CONTINUOUS_DEFAULT_TURN_DISTANCE
   @Param pageTurnAnimation: boolean = false
   @Param input: ReaderInputPort | null = null
   @Param entryTransition: ReaderEntryTransition | null = null
@@ -100,6 +104,7 @@ export struct ReaderContinuousSurface {
               imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
               doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
               pageGap: this.pageGap, pageTurnAnimation: this.pageTurnAnimation, input: this.input,
+              webtoonWidthRatio: this.webtoonWidthRatio, webtoonTurnDistanceRatio: this.webtoonTurnDistanceRatio,
               snapshot: this.snapshot,
               active: this.active && this.snapshot.phase === 'ready' &&
                 revision === this.snapshot.topologyRevision,
@@ -144,6 +149,8 @@ struct ReaderContinuousList {
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
+  @Param webtoonWidthRatio: number = 1
+  @Param webtoonTurnDistanceRatio: number = READER_CONTINUOUS_DEFAULT_TURN_DISTANCE
   @Param pageTurnAnimation: boolean = false
   @Param input: ReaderInputPort | null = null
   @Param entryTransition: ReaderEntryTransition | null = null
@@ -175,6 +182,9 @@ struct ReaderContinuousList {
   private scroller: ListScroller = new ListScroller()
   private nativeReady: Map<string, string> = new Map()
   @Local private viewWidth: number = 1
+  @Local private appliedWebtoonWidthRatio: number = 1
+  // Non-null only while a width change is preserving an already visible row.
+  private widthAnchorInset: number | null = null
   @Local private entryAnchorKey: string = ''
   @Local private viewHeight: number = 1
   @Local private fullyVisible: boolean = false
@@ -212,6 +222,54 @@ struct ReaderContinuousList {
   private horizontal(): boolean { return this.snapshot.policy.continuousAxis === 'horizontal' }
   private rtl(): boolean { return this.horizontal() && this.snapshot.policy.direction === 'rtl' }
   private viewportExtent(): number { return this.horizontal() ? this.viewWidth : this.viewHeight }
+
+  private requestedWebtoonWidth(): number {
+    const value = this.webtoonWidthRatio
+    return Number.isFinite(value) && value > 0 ? Math.min(1, value) : 1
+  }
+
+  private webtoonImageWidth(): number {
+    if (this.appliedWebtoonWidthRatio === 1) return this.viewWidth
+    const context = this.getUIContext()
+    return context.px2vp(Math.max(1, Math.round(context.vp2px(this.viewWidth * this.appliedWebtoonWidthRatio))))
+  }
+
+  private viewportTurnDistance(): number {
+    const ratio = this.webtoonTurnDistanceRatio
+    return !this.horizontal() && Number.isFinite(ratio) && ratio > 0 ? Math.min(1, ratio) :
+      READER_CONTINUOUS_DEFAULT_TURN_DISTANCE
+  }
+
+  @Monitor('webtoonWidthRatio')
+  onWebtoonWidthChanged(): void {
+    const width = this.requestedWebtoonWidth()
+    if (this.appliedWebtoonWidthRatio === width) return
+    if (!this.horizontal()) {
+      this.captureWebtoonWidthAnchor()
+      this.invalidatePosition()
+    }
+    this.appliedWebtoonWidthRatio = width
+    if (!this.horizontal()) this.schedulePosition()
+  }
+
+  private captureWebtoonWidthAnchor(): void {
+    if (this.widthAnchorInset !== null || this.pendingPosition || !this.fullyVisible) return
+    const hit = this.scroller.getItemIndex(this.viewWidth / 2, 1)
+    const first = Math.max(this.leadingCatalogRows, hit >= 0 ? hit : this.first)
+    const index = first - this.leadingCatalogRows
+    if (index >= this.snapshot.displayKeys.length) return
+    const rect = this.scroller.getItemRect(first)
+    const start = this.itemStart(rect), extent = this.itemExtent(rect)
+    if (extent <= 0 || start >= this.viewHeight || start + extent <= 0) return
+    const crop = this.snapshot.continuousCrop(index)
+    const fraction = Math.max(0, Math.min(1, -start / extent))
+    this.positionTarget = index
+    const rotated = this.rotates(index)
+    this.positionX = rotated ? crop.left + fraction * (1 - crop.left - crop.right) : 0.5
+    this.positionY = rotated ? 0 : crop.top + fraction * (1 - crop.top - crop.bottom)
+    this.widthAnchorInset = Math.max(0, start)
+    this.continuationAnchorKey = ''
+  }
 
   private scrollOffset(): number {
     const offset = this.scroller.currentOffset()
@@ -292,6 +350,7 @@ struct ReaderContinuousList {
   aboutToAppear(): void {
     // First native layout needs the measured cross-axis size and initialIndex.
     this.viewWidth = this.initialViewportWidth
+    this.appliedWebtoonWidthRatio = this.requestedWebtoonWidth()
     this.viewHeight = this.initialViewportHeight
 
     this.inputConnection = this.input?.connect((intent: ReaderMoveIntent): boolean => this.moveViewport(intent)) ?? 0
@@ -401,6 +460,7 @@ struct ReaderContinuousList {
       this.lastNavigation = this.snapshot.navigationRevision
       this.entryAnchorKey = ''
       this.continuationAnchorKey = ''
+      this.widthAnchorInset = null
       this.positionTarget = -1
       this.rowGeometry.clear()
       this.boundarySwipe.cancel()
@@ -456,8 +516,8 @@ struct ReaderContinuousList {
     } catch (_) { /* A missing current viewport is not permission to infer a tap position. */ }
   }
 
-  /** Explicit taps and hardware keys scroll the same native viewport, not image indices.
-   * Keep the established 25% overlap and native observed-position/progress owner. */
+  /** Explicit taps and hardware keys share the viewport step. Existing hosts
+   * and horizontal continuous navigation retain the established 25% overlap. */
   private moveViewport(intent: ReaderMoveIntent): boolean {
     if (!this.active || this.disposed || !this.fullyVisible ||
       this.moving || this.lockedKey.length > 0 || this.snapshot.phase !== 'ready' ||
@@ -474,7 +534,7 @@ struct ReaderContinuousList {
         (!previous && this.last + 1 >= this.source.totalCount() && this.scroller.isAtEnd())) {
         this.requestBoundary(intent)
       } else {
-        const delta = (previous ? -1 : 1) * this.viewportExtent() * 0.75
+        const delta = (previous ? -1 : 1) * this.viewportExtent() * this.viewportTurnDistance()
         if (this.pageTurnAnimation) {
           const target = Math.max(0, offset + delta)
           this.scroller.scrollTo({ xOffset: this.horizontal() ? target : 0,
@@ -521,13 +581,13 @@ struct ReaderContinuousList {
     return readerPolicyRotatesPage(this.snapshot.policy, page ?? null)
   }
 
-  private imageWidth(index: number): number { return this.horizontal() ? this.imageExtent(index) : this.viewWidth }
+  private imageWidth(index: number): number { return this.horizontal() ? this.imageExtent(index) : this.webtoonImageWidth() }
   private imageHeight(index: number): number { return this.horizontal() ? this.viewHeight : this.imageExtent(index) }
 
   private imageExtent(index: number): number {
     const context = this.getUIContext()
     const ratio = this.imageAspectRatio(index)
-    const extent = this.horizontal() ? this.viewHeight * ratio : this.viewWidth / ratio
+    const extent = this.horizontal() ? this.viewHeight * ratio : this.webtoonImageWidth() / ratio
     // Use the same physical pixel size for the native List, image and position observer.
     return context.px2vp(Math.max(1, Math.round(context.vp2px(extent))))
   }
@@ -625,6 +685,7 @@ struct ReaderContinuousList {
   private releasePosition(): void {
     this.entryAnchorKey = ''
     this.continuationAnchorKey = ''
+    this.widthAnchorInset = null
     this.positionTarget = -1
     this.positionEpoch += 1
     if (this.positionTimer !== 0) clearTimeout(this.positionTimer)
@@ -634,14 +695,14 @@ struct ReaderContinuousList {
   }
 
   private schedulePosition(): void {
-    if (this.positionTimer !== 0 || this.positionInFlight || this.disposed || !this.active ||
-      this.viewWidth <= 1 || this.viewHeight <= 1 || this.snapshot.phase !== 'ready') return
+    if (this.positionTimer !== 0 || this.positionInFlight || this.disposed ||
+      (!this.active && this.widthAnchorInset === null) || this.viewWidth <= 1 || this.viewHeight <= 1 || this.snapshot.phase !== 'ready') return
     const navigation = this.snapshot.navigationRevision
     const epoch = this.positionEpoch
     this.positionTimer = setTimeout((): void => {
       if (this.disposed || epoch !== this.positionEpoch || navigation !== this.snapshot.navigationRevision) return
       this.positionTimer = 0
-      if (!this.active) return
+      if (!this.active && this.widthAnchorInset === null) return
       if (this.positionTarget < 0) {
         this.positionTarget = this.snapshot.continuousIndex
         this.positionX = this.snapshot.anchor?.x ?? 0.5
@@ -664,8 +725,8 @@ struct ReaderContinuousList {
       const geometryRevision = this.geometryRevision
       const viewport = this.viewportExtent()
       const extent = this.imageExtent(index)
-      const anchorStart = this.continuationAnchorKey === this.snapshot.displayKeys[index]
-        ? this.continuationAnchorEdge - (this.continuationAnchorAtEnd ? extent : 0) : 0
+      const anchorStart = this.widthAnchorInset ?? (this.continuationAnchorKey === this.snapshot.displayKeys[index]
+        ? this.continuationAnchorEdge - (this.continuationAnchorAtEnd ? extent : 0) : 0)
       // A minimum inset would scroll past a short image.
       this.positionInFlight = true
       this.scroller.scrollToIndex(index + this.leadingCatalogRows, false, ScrollAlign.START,
@@ -680,7 +741,8 @@ struct ReaderContinuousList {
           return
         }
         this.positionInFlight = false
-        if (!this.active) return
+        if (!this.active && this.widthAnchorInset === null) return
+        this.widthAnchorInset = null
         this.pendingPosition = false
         this.refreshEntryPosition()
         this.scheduleMeasure()
@@ -806,6 +868,66 @@ struct ReaderContinuousList {
       }))
   }
 
+  @Builder
+  private BodyCell(key: string) {
+    ReaderContinuousCell({
+      imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
+      doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
+      snapshot: this.cellSnapshots.forItem(this.snapshot, key, this.entryTransition?.pending() !== true),
+      entryTransition: this.entryTransition,
+      entryPosition: this.entryPosition?.key === key ? this.entryPosition : null,
+      waitingForEntryAnchor: this.waitingForEntryAnchor(key),
+      active: this.active,
+      zoomResetCommand: this.zoomResetCommand?.topologyRevision === this.createdRevision ? this.zoomResetCommand : null,
+      onTap: (x: number, y: number): void => this.imageTap(key, x, y),
+      interactionAllowed: !this.pendingPosition && this.fullyVisible &&
+        (this.lockedKey.length === 0 || this.lockedKey === key),
+      onLock: (identity: string, locked: boolean): void => { this.onImageLock(key, identity, locked) },
+      onZoomedChange: (identity: string, zoomed: boolean): void => { this.onImageZoomed(key, identity, zoomed) },
+      imageWidth: this.imageWidth(this.snapshot.displayKeys.indexOf(key)), imageHeight: this.imageHeight(this.snapshot.displayKeys.indexOf(key)),
+      rotateClockwise: this.rotates(this.snapshot.displayKeys.indexOf(key)),
+      onRetry: (slot: number, request: number): void => {
+        this.onRetry(this.createdRevision, key, slot, request)
+      },
+      onNoticeAction: (slot: number, request: number, noticeId: string): Promise<boolean> => {
+        return this.onNoticeAction(this.createdRevision, this.snapshot.navigationRevision,
+          key, slot, request, noticeId)
+      },
+      onPresented: (slot: number, request: number, success: boolean, width: number, height: number): void => {
+        const current = this.snapshot.window.find((item) => item.key === key)?.frames[0]
+        if (current === undefined || current.slotId !== slot || current.asset.assetRequestId !== request) return
+        if (!success) this.nativeReady.delete(key)
+        this.onPresented(slot, request, success, width, height)
+        this.scheduleMeasure()
+      },
+      onDecodedOriginal: (slot: number, request: number): void => {
+        const current = this.snapshot.window.find((item) => item.key === key)?.frames[0]
+        if (current === undefined || current.slotId !== slot || current.asset.assetRequestId !== request) return
+        this.onDecodedOriginal(slot, request)
+        this.nativeReady.set(key, `${slot}:${request}`)
+        this.scheduleMeasure()
+      },
+      onRetired: (slot: number, request: number): void => {
+        if (this.nativeReady.get(key) === `${slot}:${request}`) this.nativeReady.delete(key)
+      },
+      onFailed: (slot: number, request: number, fragment: ReaderFragment): void => {
+        if (this.nativeReady.get(key) === `${slot}:${request}`) this.nativeReady.delete(key)
+        this.onFailed(this.createdRevision, key, slot, request, fragment)
+      },
+    })
+  }
+
+  @Builder
+  private WebtoonMargin(key: string) {
+    Blank()
+      .layoutWeight(1)
+      .height(this.imageHeight(this.snapshot.displayKeys.indexOf(key)))
+      .gesture(TapGesture({ count: 1 }).onAction((event?: GestureEvent): void => {
+        const location = event?.tapLocation
+        if (location !== undefined) this.imageTap(key, location.windowX, location.windowY)
+      }))
+  }
+
   build() {
     List({ initialIndex: this.snapshot.continuousIndex + this.leadingCatalogRows, scroller: this.scroller,
       space: normalizedReaderPageGap(this.pageGap) }) {
@@ -816,51 +938,14 @@ struct ReaderContinuousList {
           } else if (key === this.snapshot.continuousContinuationKey) {
             this.Continuation(key, false)
           } else {
-            ReaderContinuousCell({
-              imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
-              doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
-              snapshot: this.cellSnapshots.forItem(this.snapshot, key, this.entryTransition?.pending() !== true),
-              entryTransition: this.entryTransition,
-              entryPosition: this.entryPosition?.key === key ? this.entryPosition : null,
-              waitingForEntryAnchor: this.waitingForEntryAnchor(key),
-              active: this.active,
-              zoomResetCommand: this.zoomResetCommand?.topologyRevision === this.createdRevision ? this.zoomResetCommand : null,
-              onTap: (x: number, y: number): void => this.imageTap(key, x, y),
-              interactionAllowed: !this.pendingPosition && this.fullyVisible &&
-                (this.lockedKey.length === 0 || this.lockedKey === key),
-              onLock: (identity: string, locked: boolean): void => { this.onImageLock(key, identity, locked) },
-              onZoomedChange: (identity: string, zoomed: boolean): void => { this.onImageZoomed(key, identity, zoomed) },
-              imageWidth: this.imageWidth(this.snapshot.displayKeys.indexOf(key)), imageHeight: this.imageHeight(this.snapshot.displayKeys.indexOf(key)),
-              rotateClockwise: this.rotates(this.snapshot.displayKeys.indexOf(key)),
-              onRetry: (slot: number, request: number): void => {
-                this.onRetry(this.createdRevision, key, slot, request)
-              },
-              onNoticeAction: (slot: number, request: number, noticeId: string): Promise<boolean> => {
-                return this.onNoticeAction(this.createdRevision, this.snapshot.navigationRevision,
-                  key, slot, request, noticeId)
-              },
-              onPresented: (slot: number, request: number, success: boolean, width: number, height: number): void => {
-                const current = this.snapshot.window.find((item) => item.key === key)?.frames[0]
-                if (current === undefined || current.slotId !== slot || current.asset.assetRequestId !== request) return
-                if (!success) this.nativeReady.delete(key)
-                this.onPresented(slot, request, success, width, height)
-                this.scheduleMeasure()
-              },
-              onDecodedOriginal: (slot: number, request: number): void => {
-                const current = this.snapshot.window.find((item) => item.key === key)?.frames[0]
-                if (current === undefined || current.slotId !== slot || current.asset.assetRequestId !== request) return
-                this.onDecodedOriginal(slot, request)
-                this.nativeReady.set(key, `${slot}:${request}`)
-                this.scheduleMeasure()
-              },
-              onRetired: (slot: number, request: number): void => {
-                if (this.nativeReady.get(key) === `${slot}:${request}`) this.nativeReady.delete(key)
-              },
-              onFailed: (slot: number, request: number, fragment: ReaderFragment): void => {
-                if (this.nativeReady.get(key) === `${slot}:${request}`) this.nativeReady.delete(key)
-                this.onFailed(this.createdRevision, key, slot, request, fragment)
-              },
-            })
+            // Keep the cell mounted when toggling between fitted and full
+            // width. Margins are siblings, so they never compete with zoom.
+            Row() {
+              if (!this.horizontal() && this.appliedWebtoonWidthRatio < 1) this.WebtoonMargin(key)
+              this.BodyCell(key)
+              if (!this.horizontal() && this.appliedWebtoonWidthRatio < 1) this.WebtoonMargin(key)
+            }
+            .width(this.horizontal() ? this.imageWidth(this.snapshot.displayKeys.indexOf(key)) : this.viewWidth)
           }
         }
           .zIndex(this.lockedKey === key ? 1 : 0)
@@ -883,6 +968,7 @@ struct ReaderContinuousList {
       if (this.viewWidth !== width ||
         ((this.horizontal() || this.entryTransition?.pending() === true) && this.viewHeight !== height)) {
         if (this.viewWidth > 1 && this.entryTransition?.target !== null) this.entryTransition?.cancel()
+        if (!this.horizontal() && this.appliedWebtoonWidthRatio < 1) this.captureWebtoonWidthAnchor()
         this.invalidatePosition()
       }
       this.viewWidth = width
@@ -900,6 +986,7 @@ struct ReaderContinuousList {
       this.scheduleMeasure()
     })
     .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
+      if (source === ScrollSource.SCROLLER && this.widthAnchorInset !== null) return
       if (this.continuationAnchorKey.length === 0 || source !== ScrollSource.SCROLLER) this.releasePosition()
     })
     .onDidScroll((_offset: number, state: ScrollState): void => {
