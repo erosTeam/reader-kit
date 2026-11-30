@@ -709,6 +709,8 @@ struct ReaderContinuousList {
         this.positionY = this.snapshot.anchor?.y ?? 0
       }
       const index = this.positionTarget
+      const key = this.snapshot.displayKeys[index]
+      const nativeIndex = index + this.leadingCatalogRows
       const crop = this.snapshot.continuousCrop(index)
       const sourceX = this.positionX
       const sourceY = this.positionY
@@ -729,13 +731,17 @@ struct ReaderContinuousList {
         ? this.continuationAnchorEdge - (this.continuationAnchorAtEnd ? extent : 0) : 0)
       // A minimum inset would scroll past a short image.
       this.positionInFlight = true
-      this.scroller.scrollToIndex(index + this.leadingCatalogRows, false, ScrollAlign.START,
+      this.scroller.scrollToIndex(nativeIndex, false, ScrollAlign.START,
         { extraOffset: LengthMetrics.vp(extent * position - anchorStart) })
       // scrollToIndex schedules native layout; old getItemRect data is not the
       // requested position. Keep input/observations gated until a frame finishes.
       this.getUIContext().postFrameCallback(new ReaderContinuousAfterLayout((): void => {
         if (this.disposed || epoch !== this.positionEpoch || navigation !== this.snapshot.navigationRevision) return
-        if (geometryRevision !== this.geometryRevision || viewport !== this.viewportExtent() || extent !== this.imageExtent(index)) {
+        // A reserved predecessor can become several real rows without changing
+        // the navigation revision or their extents. Reissue for the remapped key.
+        if (index !== this.positionTarget || key !== this.snapshot.displayKeys[index] ||
+          nativeIndex !== index + this.leadingCatalogRows || geometryRevision !== this.geometryRevision ||
+          viewport !== this.viewportExtent() || extent !== this.imageExtent(index)) {
           this.invalidatePosition()
           this.schedulePosition()
           return
@@ -770,7 +776,8 @@ struct ReaderContinuousList {
   }
 
   private scheduleMeasure(): void {
-    if (this.measureTimer !== 0 || !this.active || this.pendingPosition || !this.fullyVisible || this.lockedKey.length > 0) return
+    if (this.measureTimer !== 0 || !this.active || this.pendingPosition || !this.fullyVisible ||
+      this.lockedKey.length > 0 || this.lastNavigation !== this.snapshot.navigationRevision) return
     const navigation = this.snapshot.navigationRevision
     this.measureTimer = setTimeout((): void => {
       this.measureTimer = 0
@@ -986,6 +993,10 @@ struct ReaderContinuousList {
       this.scheduleMeasure()
     })
     .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
+      // The List disables new scroll interaction while positioning. A queued
+      // scroll notification from the previous motion cannot retire that command;
+      // explicit tap/key navigation still releases it in moveViewport().
+      if (this.pendingPosition || this.positionInFlight || this.lastNavigation !== this.snapshot.navigationRevision) return
       if (source === ScrollSource.SCROLLER && this.widthAnchorInset !== null) return
       if (this.continuationAnchorKey.length === 0 || source !== ScrollSource.SCROLLER) this.releasePosition()
     })
