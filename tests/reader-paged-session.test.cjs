@@ -1923,6 +1923,35 @@ test('continuous adjacent chapters share one topology and advance only from real
 })
 
 
+test('a continuous edge swipe retries a failed silent warmup with foreground interaction', async () => {
+  const { session, key, catalog } = setup({ count: 3 })
+  const open = catalog.open
+  const interaction = []
+  let rejectWarmup
+  catalog.open = async (target, cancellation, interactive = true) => {
+    if (target.equals(key)) return open(target, cancellation)
+    interaction.push(interactive)
+    if (!interactive) await new Promise((_resolve, reject) => { rejectWarmup = reject })
+    return open(target, cancellation)
+  }
+  session.setPolicy(policy({ layout: 'continuous' }))
+  await session.open(key, 2)
+  await tick()
+  assert.deepEqual(interaction, [false])
+
+  const state = session.snapshot()
+  const frame = state.frames[0]
+  decode(session, frame, 800, 1200)
+  session.setContinuousRange(2, 2, state.topologyRevision, state.navigationRevision)
+  session.requestContinuousBoundary(state.topologyRevision, state.navigationRevision, 'next', state.displayKeys[2], () => true)
+  assert.deepEqual(interaction, [false])
+  rejectWarmup(new Error('challenge required'))
+  await tick()
+  assert.deepEqual(interaction, [false, true])
+  assert.equal(session.snapshot().unit.key.unit, 'B')
+  session.close()
+})
+
 test('a continuous edge swipe survives a pending catalog and moves before the next original loads', async () => {
   for (const atEdge of [true, false]) {
     const a = new ReaderUnitKey('source', 'work', 'A')

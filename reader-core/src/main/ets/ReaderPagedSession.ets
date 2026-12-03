@@ -319,6 +319,11 @@ class ReaderPagerRow {
  * own each request, decoder fence and lease; hosts still own chapter semantics.
  * Metadata is discovered only within the requested window, never by opening every page.
  */
+interface ReaderContinuousCatalogTask {
+  completion: Promise<boolean>
+  interactive: boolean
+}
+
 export class ReaderPagedSession {
   private readonly catalog: ReaderCatalog
   private readonly assets: ReaderAssetProvider
@@ -340,7 +345,7 @@ export class ReaderPagedSession {
   private continuousRows: ReaderContinuousRow[] = []
   private pagerRows: ReaderPagerRow[] = []
   private continuousProcessingUnits: ReaderWindowUnit[] = []
-  private continuousCatalogTasks: Map<string, Promise<boolean>> = new Map()
+  private continuousCatalogTasks: Map<string, ReaderContinuousCatalogTask> = new Map()
   private continuousCatalogCancellation: ReaderCancellation = new ReaderCancellation()
   private continuousContinuation: ReaderUnitKey | null = null
   private continuousContinuationFailed: boolean = false
@@ -2356,7 +2361,7 @@ export class ReaderPagedSession {
     if (!this.active || this.state.phase !== 'ready' || this.state.policy.layout !== 'continuous' ||
       topology !== this.topologyRevision || navigation !== this.navigationRevision) return
     if (direction === 'previous') {
-      this.prepareWindowAdjacent()
+      this.prepareWindowAdjacent(true)
       return
     }
     const edge = this.continuousRows.find((row: ReaderContinuousRow): boolean => row.key === edgeKey)
@@ -2365,7 +2370,7 @@ export class ReaderPagedSession {
     if (next === null) return
     // Preserve a real edge swipe while the catalog is in flight. The first
     // image can still be loading when the native list moves into its row.
-    void this.prepareContinuousAdjacent(next, 'next').then((ready: boolean): void => {
+    void this.prepareContinuousAdjacent(next, 'next', true).then((ready: boolean): void => {
       if (!ready || !this.active || this.state.phase !== 'ready' ||
         topology !== this.topologyRevision || navigation !== this.navigationRevision ||
         this.catalog.adjacent(edge.context.unit.copy(), 'next')?.equals(next) !== true || !stillAtEdge()) return
@@ -2384,23 +2389,34 @@ export class ReaderPagedSession {
     const continuation = this.continuousContinuation
     if (predecessor !== null && this.continuousPredecessorFailed && key === readerContinuousRowKey(predecessor, -1)) {
       this.continuousPredecessorFailed = false
-      void this.prepareContinuousAdjacent(predecessor, 'previous')
+      void this.prepareContinuousAdjacent(predecessor, 'previous', true)
     } else if (continuation !== null && this.continuousContinuationFailed && key === readerContinuousRowKey(continuation, 0)) {
       this.continuousContinuationFailed = false
-      void this.prepareContinuousAdjacent(continuation, 'next')
+      void this.prepareContinuousAdjacent(continuation, 'next', true)
     } else return
     this.emit()
   }
 
-  private prepareContinuousAdjacent(key: ReaderUnitKey, direction: 'previous' | 'next'): Promise<boolean> {
+  private prepareContinuousAdjacent(key: ReaderUnitKey, direction: 'previous' | 'next',
+    interactive: boolean = false): Promise<boolean> {
     if (this.windowUnits.some((context: ReaderWindowUnit): boolean => context.unit.key.equals(key))) {
       return Promise.resolve(true)
     }
     const id = this.processingUnitId(key)
     const running = this.continuousCatalogTasks.get(id)
-    if (running !== undefined) return running
     const cancellation = this.continuousCatalogCancellation
-    const task = this.catalog.open(key.copy(), cancellation).then((unit: ReaderUnit): boolean => {
+    if (running !== undefined) {
+      if (!interactive || running.interactive) return running.completion
+      // A boundary action can join an in-flight warmup. A failed warmup
+      // leaves that action free to request interactive recovery once.
+      const navigation = this.navigationRevision
+      const topology = this.topologyRevision
+      return running.completion.then((ready: boolean): boolean | Promise<boolean> =>
+        ready || cancellation.isCancelled() || this.disposed || !this.active ||
+          navigation !== this.navigationRevision || topology !== this.topologyRevision
+          ? ready : this.prepareContinuousAdjacent(key, direction, true))
+    }
+    const task = this.catalog.open(key.copy(), cancellation, interactive).then((unit: ReaderUnit): boolean => {
       if (cancellation.isCancelled() || this.disposed || !unit.key.equals(key) || unit.pageCount < 1) return false
       const boundary = direction === 'previous' ? this.continuousPredecessor : this.continuousContinuation
       if (this.state.policy.layout === 'continuous' && boundary?.equals(key) !== true) {
@@ -2422,20 +2438,20 @@ export class ReaderPagedSession {
       }
       return ready
     })
-    this.continuousCatalogTasks.set(id, task)
+    this.continuousCatalogTasks.set(id, { completion: task, interactive })
     return task
   }
 
-  private prepareWindowAdjacent(): void {
+  private prepareWindowAdjacent(interactivePrevious: boolean = false): void {
     if (!this.active || this.disposed || this.windowUnits.length === 0) return
     const selected = this.state.policy.layout === 'continuous' ? this.continuousSelectedIndex() : this.pagerSelectedIndex()
     const prepare = (context: ReaderWindowUnit, direction: 'previous' | 'next'): void => {
       const key = this.catalog.adjacent(context.unit.copy(), direction)
-      if (key !== null) void this.prepareContinuousAdjacent(key, direction)
+      if (key !== null) void this.prepareContinuousAdjacent(key, direction, direction === 'previous' && interactivePrevious)
     }
     // One adjacent chapter remains available even when transport lookahead is off.
     const previousLead = Math.max(2, this.continuousEnd - this.continuousStart + 1)
-    if (selected <= previousLead && !this.continuousPredecessorFailed) {
+    if (selected <= previousLead && (!this.continuousPredecessorFailed || interactivePrevious)) {
       prepare(this.windowUnits[0], 'previous')
     }
     const count = this.state.policy.layout === 'continuous' ? this.continuousRows.length : this.pagerRows.length

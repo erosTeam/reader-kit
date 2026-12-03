@@ -166,7 +166,8 @@ export class ReaderAsset {
 }
 
 export interface ReaderCatalog {
-  open(key: ReaderUnitKey, cancellation: ReaderCancellation): Promise<ReaderUnit>
+  /** Speculative opens can fetch a catalog but cannot request host interaction. */
+  open(key: ReaderUnitKey, cancellation: ReaderCancellation, interactive?: boolean): Promise<ReaderUnit>
   page(unit: ReaderUnit, index: number, cancellation: ReaderCancellation): Promise<ReaderPage>
   /** Known original dimensions from the already loaded catalog, with no I/O. */
   spreadMetadata?(unit: ReaderUnit): ReaderPage[]
