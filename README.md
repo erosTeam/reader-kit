@@ -22,6 +22,10 @@ three different lifecycle implementations for a shared invariant.
 | Host root transition | Valid source claim, source-to-target thumbnail flight, current return-target measurement and source restoration |
 
 
+Host overflow actions may provide a compact badge with their own label and
+colors. The badge only changes the row label presentation. Grouping, checked
+state and stale navigation guards still follow the original action contract.
+
 File-backed border decoding, packed RGBA export, content fingerprinting and bounded
 crop caching belong to `ReaderFileCropService` in reader-ui; strength-aware pure
 detection and source-size bounds belong to reader-core. Hosts provide retained

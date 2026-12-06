@@ -6,7 +6,7 @@ import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderDisplayPolicy, ReaderUnitK
 import { Binding, FrameCallback, UIUtils, uiMaterial } from '@kit.ArkUI'
 import { deviceInfo } from '@kit.BasicServicesKit'
 import { SymbolGlyphModifier } from '@kit.ArkUI'
-import { ReaderHostAction } from './ReaderHostAction'
+import { ReaderHostAction, ReaderHostActionBadge } from './ReaderHostAction'
 import { readerElementKey } from './ReaderElementKey'
 import { ReaderEnhancementStatus } from './ReaderEnhancementStatus'
 import { ReaderTitleParams } from './ReaderTitleParams'
@@ -568,14 +568,49 @@ export struct ReaderChrome {
   }
 
   @Builder
+  private BadgedHostActionLabel(action: ReaderHostAction, badge: ReaderHostActionBadge) {
+    Row({ space: 4 }) {
+      Text(action.label)
+        .fontSize($r('sys.float.Body_L'))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.moreMenuTextColor)
+        .flexShrink(1)
+      Text(badge.label)
+        .fontSize(10)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(badge.textColor)
+        .backgroundColor(badge.fillColor)
+        .borderRadius(999)
+        .padding({ left: 5, right: 5, top: 2.5, bottom: 2.5 })
+        .flexShrink(0)
+      if (action.checked) {
+        Blank()
+        SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.moreMenuTextColor])
+      }
+    }.constraintSize({ minHeight: 48 }).padding({ left: 16, right: 16 })
+  }
+
+  private hostActionEnabled(action: ReaderHostAction): boolean {
+    return this.active && action.enabled && !action.busy && this.snapshot.phase === 'ready' &&
+      this.moreUnit !== null && this.snapshot.navigationRevision === this.moreNavigation
+  }
+
+  @Builder
   private MoreHostActions(actions: ReaderHostAction[]) {
     ForEach(actions, (action: ReaderHostAction) => {
-      MenuItem({ content: action.label,
-        symbolEndIcon: action.checked ? new SymbolGlyphModifier($r('sys.symbol.checkmark')) : undefined })
-        .id(`rkit-host-action-${action.id}`)
-        .enabled(this.active && action.enabled && !action.busy && this.snapshot.phase === 'ready' &&
-          this.moreUnit !== null && this.snapshot.navigationRevision === this.moreNavigation)
-        .onClick((): void => { this.selectHostAction(action) })
+      if (action.badge !== undefined) {
+        MenuItem(() => { this.BadgedHostActionLabel(action, action.badge!) })
+          .id(`rkit-host-action-${action.id}`)
+          .accessibilityText(action.label + ' ' + action.badge.label)
+          .enabled(this.hostActionEnabled(action))
+          .onClick((): void => { this.selectHostAction(action) })
+      } else {
+        MenuItem({ content: action.label,
+          symbolEndIcon: action.checked ? new SymbolGlyphModifier($r('sys.symbol.checkmark')) : undefined })
+          .id(`rkit-host-action-${action.id}`)
+          .enabled(this.hostActionEnabled(action))
+          .onClick((): void => { this.selectHostAction(action) })
+      }
     }, (action: ReaderHostAction): string => readerElementKey(action.id))
   }
 

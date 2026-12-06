@@ -9,13 +9,13 @@ export class ReaderHostActions {
   constructor(values: ReaderHostAction[],
     onRequest: (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number) => void) {
     this.values = values.map((value: ReaderHostAction): ReaderHostAction =>
-      new ReaderHostAction(value.id, value.label, value.enabled, value.checked, value.busy, value.menuGroup))
+      new ReaderHostAction(value.id, value.label, value.enabled, value.checked, value.busy, value.menuGroup, value.badge))
     this.onRequest = onRequest
   }
 
   items(): ReaderHostAction[] {
     return this.values.map((value: ReaderHostAction): ReaderHostAction =>
-      new ReaderHostAction(value.id, value.label, value.enabled, value.checked, value.busy, value.menuGroup))
+      new ReaderHostAction(value.id, value.label, value.enabled, value.checked, value.busy, value.menuGroup, value.badge))
   }
 
   request(id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number): void {
