@@ -587,7 +587,8 @@ export struct ReaderChrome {
         Blank()
         SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.moreMenuTextColor])
       }
-    }.constraintSize({ minHeight: 48 }).padding({ left: 16, right: 16 })
+    // ArkUI provides the outer inset. This padding aligns the custom label with native menu items.
+    }.constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12 })
   }
 
   private hostActionEnabled(action: ReaderHostAction): boolean {
