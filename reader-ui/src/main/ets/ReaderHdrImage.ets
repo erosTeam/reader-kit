@@ -3,6 +3,7 @@ import { display } from '@kit.ArkUI'
 import { uiEffect } from '@kit.ArkGraphics2D'
 import { deviceInfo } from '@kit.BasicServicesKit'
 import { image } from '@kit.ImageKit'
+import { ReaderImageColorModifier } from './ReaderImageEffects'
 
 const HDR_BRIGHTNESS_PERMISSION = 'ohos.permission.HDR_BRIGHTNESS'
 const READER_HDR_BRIGHTNESS_RATIO = 1.5
@@ -95,6 +96,7 @@ export struct ReaderHdrImage {
   @Param continuousPreviewScale: number = 1
   @Param imageFit: ImageFit = ImageFit.Contain
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param paperColorFilter: ColorFilter | undefined = undefined
   @Event onReady: (identity: string) => void = () => {}
   @Event onOpaque: (identity: string) => void = () => {}
   @Event onClear: (identity: string) => void = () => {}
@@ -218,6 +220,12 @@ export struct ReaderHdrImage {
     })
   }
 
+  @Computed
+  private get paperColorModifier(): ReaderImageColorModifier {
+    return this.paperColorFilter === undefined ? ReaderImageColorModifier.none :
+      new ReaderImageColorModifier(this.paperColorFilter)
+  }
+
   build() {
     if (this.page !== undefined && this.displayedPageKey === this.logicalPageKey && this.filter !== undefined) {
       Image(this.page)
@@ -225,6 +233,7 @@ export struct ReaderHdrImage {
         .objectFit(this.imageFit)
         .interpolation(this.imageInterpolation)
         .id('rkit-auto-hdr-image')
+        .attributeModifier(this.paperColorModifier)
         .hdrBrightness(1)
         .foregroundFilter(this.filter)
         .opacity(this.blendOpacity)

@@ -7,6 +7,23 @@ export class ReaderImageEffects {
   tintColor: ResourceColor = Color.Transparent
   blendMode: BlendMode = BlendMode.SRC_OVER
   dimOpacity: number = 0
+  paperTexture: ResourceStr | undefined = undefined
+  paperColorFilter: ColorFilter | undefined = undefined
+  paperTextureOpacity: number = 0
+}
+
+/** A per-image modifier keeps paper tone scoped to the decoded source. */
+export class ReaderImageColorModifier implements AttributeModifier<ImageAttribute> {
+  static readonly none: ReaderImageColorModifier = new ReaderImageColorModifier()
+  private readonly filter: ColorFilter | undefined
+
+  constructor(filter?: ColorFilter) {
+    this.filter = filter
+  }
+
+  applyNormalAttribute(attribute: ImageAttribute): void {
+    if (this.filter !== undefined) attribute.colorFilter(this.filter)
+  }
 }
 
 interface ReaderImageEffectOverlayParams {

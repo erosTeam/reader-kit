@@ -1,4 +1,4 @@
-import { ReaderImageEffects, ReaderImageEffectOverlays } from './ReaderImageEffects'
+import { ReaderImageEffects, ReaderImageEffectOverlays, ReaderImageColorModifier } from './ReaderImageEffects'
 import { ReaderHdrImage } from './ReaderHdrImage'
 import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderDisplayPolicy, ReaderAssetNotice,
   ReaderFragment, ReaderImageCropRegion, readerPolicyRotatesPage, readerPagedFrameAspectRatio, readerPageIsWide } from '@reader-kit/core'
@@ -15,6 +15,13 @@ import { normalizedReaderPageGap } from './ReaderPageGap'
 import { readerElementKey } from './ReaderElementKey'
 import { ReaderLoadingStage } from './ReaderLoadingStage'
 import { ReaderImagePlaceholder, ReaderImagePresentation } from './ReaderImagePlaceholder'
+
+const PAPER_TEXTURE_TILE_SIZE: number = 192
+
+interface ReaderPaperTextureSize {
+  width: number
+  height: number
+}
 
 class ReaderEntryAfterLayout extends FrameCallback {
   private action: () => void
@@ -841,7 +848,7 @@ struct ReaderPagedCell {
 
 export type ReaderPagedDecode = 'default' | 'fit' | 'original'
 
-class ReaderImageDecodeModifier implements AttributeModifier<ImageAttribute> {
+class ReaderImageDecodeModifier extends ReaderImageColorModifier {
   static readonly defaultDecode = new ReaderImageDecodeModifier('default')
   static readonly fit = new ReaderImageDecodeModifier('fit')
   static readonly original = new ReaderImageDecodeModifier('original')
@@ -852,13 +859,21 @@ class ReaderImageDecodeModifier implements AttributeModifier<ImageAttribute> {
   readonly continuousPreviewScale: number
 
   constructor(mode: ReaderPagedDecode, width: number = 0, height: number = 0,
-    continuousPreviewScale: number = 1) {
+    continuousPreviewScale: number = 1, colorFilter?: ColorFilter) {
+    super(colorFilter)
     this.mode = mode
     this.sourceSize = { width, height }
     this.continuousPreviewScale = continuousPreviewScale
   }
 
+  withColorFilter(filter: ColorFilter | undefined): ReaderImageDecodeModifier {
+    if (filter === undefined) return this
+    return new ReaderImageDecodeModifier(this.mode, Number(this.sourceSize.width), Number(this.sourceSize.height),
+      this.continuousPreviewScale, filter)
+  }
+
   applyNormalAttribute(attribute: ImageAttribute): void {
+    super.applyNormalAttribute(attribute)
     if (this.mode === 'default') return
     // Zero clears a previous explicit fit size on the same Image. ArkUI keeps
     // the fitted drawable visible while the original is decoded for zoom.
@@ -929,7 +944,7 @@ export struct ReaderPagedImage {
   private decodedWidth: number = 0
   private decodedHeight: number = 0
   private decodedGeometryIdentity: string = ''
-  private decodedDrawableIdentity: string = ''
+  @Local private decodedDrawableIdentity: string = ''
   private pendingDecodedIdentity: string = ''
   private scheduledPresentationRequestId: number = 0
   private scheduledPresentationGeometryIdentity: string = ''
@@ -1431,6 +1446,35 @@ export struct ReaderPagedImage {
       continuous ? level : 1)
   }
 
+  @Computed
+  private get paperTextureSize(): ReaderPaperTextureSize {
+    const renderWidth = this.renderWidth()
+    const renderHeight = this.renderHeight()
+    if (this.frame.part.fragment !== 'whole' || this.frame.crop.applied()) {
+      return { width: renderWidth, height: renderHeight }
+    }
+    // Contain can leave letterbox space even in an otherwise decoded slot.
+    const width = this.frame.asset.pixelSize?.width ?? this.frame.asset.page?.width ?? 0
+    const height = this.frame.asset.pixelSize?.height ?? this.frame.asset.page?.height ?? 0
+    const scale = width > 0 && height > 0 ? Math.min(renderWidth / width, renderHeight / height) : 0
+    return { width: width * scale, height: height * scale }
+  }
+
+  @Computed
+  private get drawsPaperTexture(): boolean {
+    return this.imageEffects.paperTexture !== undefined && this.imageEffects.paperTextureOpacity > 0 &&
+      this.frame.asset.kind === 'original' && this.frame.asset.phase === 'displayed' &&
+      this.decodedDrawableIdentity === this.drawableIdentity() &&
+      (!(this.quarantineOriginal || this.guardUndecodedOriginal) ||
+        this.stableDrawableIdentity === this.originalGeometryIdentity()) &&
+      this.paperTextureSize.width > 0 && this.paperTextureSize.height > 0
+  }
+
+  @Computed
+  private get drawableModifier(): ReaderImageDecodeModifier {
+    return this.decodeModifier.withColorFilter(this.drawsPaperTexture ? this.imageEffects.paperColorFilter : undefined)
+  }
+
   build() {
     // Apply grayscale and inversion to the existing measured content. An
     // outer blend group still isolates tint/dim from loading, chrome and siblings.
@@ -1470,7 +1514,7 @@ export struct ReaderPagedImage {
               .height(this.renderHeight() / this.cropRegion.height)
               .id(this.entryLeafId())
               .interpolation(this.imageInterpolation)
-              .attributeModifier(this.decodeModifier)
+              .attributeModifier(this.drawableModifier)
               .onSizeChange((_old: SizeOptions, _size: SizeOptions): void => this.markEntryLeafLaidOut())
               .onAreaChange(this.entryTransition?.pending() === true
                 ? (): void => this.publishEntryTarget() : undefined)
@@ -1492,6 +1536,7 @@ export struct ReaderPagedImage {
                 continuousPreviewScale: this.decodeModifier.continuousPreviewScale,
                 imageFit: this.frame.part.fragment !== 'whole' || this.frame.crop.applied() ? ImageFit.Fill : ImageFit.Contain,
                 imageInterpolation: this.imageInterpolation,
+                paperColorFilter: this.drawsPaperTexture ? this.imageEffects.paperColorFilter : undefined,
                 onReady: (identity: string): void => {
                   if (identity === this.hdrContentKey()) this.hdrReadyPageKey = identity
                 },
@@ -1509,6 +1554,20 @@ export struct ReaderPagedImage {
                   x: -this.renderWidth() * this.cropRegion.x / this.cropRegion.width,
                   y: -this.renderHeight() * this.cropRegion.y / this.cropRegion.height,
                 })
+                .hitTestBehavior(HitTestMode.None)
+            }
+            // The native image filter tints the white of the page while retaining
+            // black ink. The black alpha mask adds fibers without lifting blacks.
+            if (this.drawsPaperTexture && this.imageEffects.paperTexture !== undefined) {
+              Column() {}
+                .width(this.paperTextureSize.width).height(this.paperTextureSize.height)
+                .position({
+                  x: (this.renderWidth() - this.paperTextureSize.width) / 2,
+                  y: (this.renderHeight() - this.paperTextureSize.height) / 2,
+                })
+                .backgroundImage(this.imageEffects.paperTexture, ImageRepeat.XY)
+                .backgroundImageSize({ width: PAPER_TEXTURE_TILE_SIZE, height: PAPER_TEXTURE_TILE_SIZE })
+                .opacity(this.imageEffects.paperTextureOpacity)
                 .hitTestBehavior(HitTestMode.None)
             }
           }

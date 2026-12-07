@@ -54,6 +54,11 @@ logical page retains the blend when its processed image replaces the original.
 The native original owns loading, geometry, media actions and fallback throughout. See the
 [shared HDR image](reader-ui/src/main/ets/ReaderHdrImage.ets).
 
+In `ReaderImageEffects`, an optional paper texture repeats over decoded page
+pixels and uses the page's existing crop, rotation and zoom. The host owns its
+texture assets, strength and settings. This layer has no input handling and
+keeps image requests, storage, processing and export independent.
+
 Before a product edit, recover the existing user behavior independently of the
 patch, then trace the changed owner, callers, writers, async callbacks, parent
 and sibling state, every applicable consumer, and the retained Legacy route.
