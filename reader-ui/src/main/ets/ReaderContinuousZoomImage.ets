@@ -119,9 +119,10 @@ export struct ReaderContinuousZoomImage {
   private presentedFrame(): ReaderPagedFrame { return this.retainedFrameValue ?? this.frame }
 
   private decodeMode(frame: ReaderPagedFrame): ReaderPagedDecode {
-    // The enhancement file stays intact. At reading scale each List row only
-    // needs its visible pixel density; zoom asks the same Image for all pixels.
-    if (frame.asset.variant !== 'enhanced' || frame.asset.pixelSize === null) return 'default'
+    // A provider that supplies the actual asset dimensions allows the row to
+    // decode at its visible pixel density. Zoom asks the same Image for all
+    // pixels, while providers without dimensions keep native default decoding.
+    if (frame.asset.kind !== 'original' || frame.asset.pixelSize === null) return 'default'
     return this.imageTransform.zoomed() ? 'original' : 'fit'
   }
 
