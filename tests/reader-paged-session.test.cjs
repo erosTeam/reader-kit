@@ -78,6 +78,11 @@ test('continuous original presentation publishes measured geometry with the disp
   decode(session, pending, 1000, 6100)
   assert.equal(published.length, 2)
   assert.equal(published[1].continuousPage(0).height, 6100)
+  const olderPage = displayed.continuousPages[0]
+  assert.equal(olderPage.height, 6000)
+  olderPage.height = 1
+  assert.equal(published[1].continuousPage(0).height, 6100)
+  assert.equal(session.snapshot().continuousPage(0).height, 6100)
   session.close()
 })
 

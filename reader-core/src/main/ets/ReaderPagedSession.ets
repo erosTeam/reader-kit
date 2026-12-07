@@ -152,7 +152,30 @@ export class ReaderPagedSnapshot {
   pagerWindow: ReaderPagedItemSnapshot[] = []
   /** A List position is independent from the selected chapter's source-page index. */
   continuousIndex: number = 0
-  continuousPages: Array<ReaderPage | null> = []
+  private continuousPageRecords: Array<ReaderPage | null> = []
+  private continuousPageCopies: Array<ReaderPage | null> | null = null
+
+  /** The session replaces page records in place of editing them. Retain that
+   * snapshot's references and only detach the rows the native List reads. */
+  captureContinuousPageRecords(pages: Array<ReaderPage | null>): void {
+    this.continuousPageRecords = pages
+    this.continuousPageCopies = null
+  }
+
+  get continuousPages(): Array<ReaderPage | null> {
+    if (this.continuousPageCopies === null) {
+      this.continuousPageCopies = this.continuousPageRecords.map((page: ReaderPage | null): ReaderPage | null =>
+        page?.copy() ?? null)
+      this.continuousPageRecords = []
+    }
+    return this.continuousPageCopies
+  }
+
+  set continuousPages(value: Array<ReaderPage | null>) {
+    this.continuousPageCopies = value
+    this.continuousPageRecords = []
+  }
+
   continuousCrops: ReaderImageCropBounds[] = []
   /** Native-only tail row. Its key becomes the real first page when the catalog arrives. */
   continuousContinuationKey: string = ''
@@ -162,7 +185,7 @@ export class ReaderPagedSnapshot {
   continuousPredecessorFailed: boolean = false
 
   continuousPage(index: number): ReaderPage | null {
-    return this.continuousPages[index]?.copy() ?? null
+    return (this.continuousPageCopies ?? this.continuousPageRecords)[index]?.copy() ?? null
   }
   continuousCrop(index: number): ReaderImageCropBounds {
     return this.continuousCrops[index]?.copy() ?? new ReaderImageCropBounds()
@@ -734,8 +757,8 @@ export class ReaderPagedSession {
       })
     }
     value.continuousIndex = this.continuousSelectedIndex()
-    value.continuousPages = this.continuousRows.map((row: ReaderContinuousRow): ReaderPage | null =>
-      row.context.pages.get(row.index)?.copy() ?? null)
+    value.captureContinuousPageRecords(this.continuousRows.map((row: ReaderContinuousRow): ReaderPage | null =>
+      row.context.pages.get(row.index) ?? null))
     // New image assets emit snapshots while the List is moving. Uncropped
     // rows already have zero insets, so the default path needs no crop array.
     if (this.cropEnabled && !this.cropPresentationDeferred && this.state.kind === 'original') {
