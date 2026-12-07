@@ -1,5 +1,7 @@
+import { image } from '@kit.ImageKit'
 import { ReaderImageEffects, ReaderImageEffectOverlays, ReaderImageColorModifier } from './ReaderImageEffects'
 import { ReaderHdrImage } from './ReaderHdrImage'
+import { ReaderSharedImageRequest, decodeReaderSharedImage, releaseReaderSharedPixels } from './ReaderSharedImageDecode'
 import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderDisplayPolicy, ReaderAssetNotice,
   ReaderFragment, ReaderImageCropRegion, readerPolicyRotatesPage, readerPagedFrameAspectRatio, readerPageIsWide } from '@reader-kit/core'
 import { ReaderViewportGeometry, ReaderViewportTransform } from '@reader-kit/core'
@@ -690,6 +692,8 @@ struct ReaderPagedCell {
     asset.retainedAssetRequestId = 0
     asset.pixelSize = frame.asset.retainedPixelSize
     asset.retainedPixelSize = null
+    asset.preferSharedMemoryDecode = frame.asset.retainedPreferSharedMemoryDecode
+    asset.retainedPreferSharedMemoryDecode = false
     const retained = new ReaderPagedFrame(frame.slotId, frame.part, asset, frame.crop)
     retained.cropPending = frame.cropPending
     this.retainedFrameValue = retained
@@ -951,13 +955,31 @@ export struct ReaderPagedImage {
   private entryMounted: boolean = false
   private measuredEntryId: number = -1
   private measuredEntryRect: ReaderEntryRect | null = null
+  @Local private sharedPixels?: image.PixelMap = undefined
+  @Local private sharedPixelsIdentity: string = ''
+  @Local private sharedFallbackKey: string = ''
+  private sharedRequestKey: string = ''
+  private sharedRequestGeneration: number = 0
+  private retiredSharedPixels?: image.PixelMap = undefined
 
   aboutToAppear(): void {
     this.entryMounted = true
     this.updateHdrVisibility()
     this.scheduleNativeStability()
+    this.updateSharedDecode()
   }
-  aboutToDisappear(): void { this.entryMounted = false }
+
+  aboutToDisappear(): void {
+    this.entryMounted = false
+    this.sharedRequestKey = ''
+    this.sharedRequestGeneration++
+    void releaseReaderSharedPixels(this.sharedPixels)
+    void releaseReaderSharedPixels(this.retiredSharedPixels)
+    this.sharedPixels = undefined
+    this.retiredSharedPixels = undefined
+    this.sharedPixelsIdentity = ''
+    this.sharedFallbackKey = ''
+  }
 
   @Monitor('imageEffects', 'hdrMayStart', 'frame')
   onHdrPreferenceChanged(): void { this.updateHdrVisibility() }
@@ -1447,6 +1469,90 @@ export struct ReaderPagedImage {
   }
 
   @Computed
+  private get sharedDecodeRequest(): ReaderSharedImageRequest | undefined {
+    const asset = this.frame.asset
+    const size = asset.pixelSize
+    if (this.continuousDecodeWidth <= 0 || asset.kind !== 'original' || !asset.preferSharedMemoryDecode ||
+      size === null || size.width <= 0 || size.height <= 0 || !asset.uri.startsWith('file://') ||
+      !this.originalMountReady()) return undefined
+    const scale = this.decodeModifier.continuousPreviewScale
+    return new ReaderSharedImageRequest(this.drawableIdentity(), asset.uri.substring(7),
+      Math.max(1, Math.round(size.width * scale)), Math.max(1, Math.round(size.height * scale)),
+      size.width, size.height)
+  }
+
+  @Monitor('frame', 'pagedDecode', 'continuousDecodeWidth', 'allocatedWidth', 'allocatedHeight',
+    'viewportWidth', 'viewportHeight', 'rotateClockwise')
+  onSharedDecodeInputsChanged(): void { this.updateSharedDecode() }
+
+  private updateSharedDecode(): void {
+    const request = this.sharedDecodeRequest
+    const key = request?.key() ?? ''
+    if (!this.entryMounted || this.sharedRequestKey === key) return
+    this.sharedRequestKey = key
+    const generation = ++this.sharedRequestGeneration
+    if (request === undefined) return
+    const current = (): boolean => this.entryMounted && this.sharedRequestGeneration === generation &&
+      this.sharedDecodeRequest?.key() === key
+    void decodeReaderSharedImage(request, current).then((pixels: image.PixelMap | undefined): void => {
+      if (!current()) {
+        void releaseReaderSharedPixels(pixels)
+        return
+      }
+      if (pixels === undefined) {
+        this.sharedFallbackKey = key
+        return
+      }
+      this.sharedFallbackKey = ''
+      // Leave the preceding pixels behind the native source change until its
+      // drawable is ready, including fit-to-zoom and fit-width changes.
+      if (this.retiredSharedPixels === undefined) {
+        this.retiredSharedPixels = this.sharedPixels
+      } else {
+        void releaseReaderSharedPixels(this.sharedPixels)
+      }
+      this.sharedPixels = pixels
+      this.sharedPixelsIdentity = request.identity
+    })
+  }
+
+  private originalImageSource(): string | image.PixelMap {
+    const request = this.sharedDecodeRequest
+    if (request === undefined || this.sharedFallbackKey === request.key()) return this.frame.asset.uri
+    if (this.sharedPixels !== undefined && this.sharedPixelsIdentity === request.identity) return this.sharedPixels
+    return ''
+  }
+
+  private originalImageCompleted(width: number, height: number): void {
+    const source = this.originalImageSource()
+    if (source === '') return
+    const request = this.sharedDecodeRequest
+    if (typeof source !== 'string' && request !== undefined) {
+      this.completed(request.sourceWidth, request.sourceHeight)
+    } else {
+      this.completed(width, height)
+    }
+    void releaseReaderSharedPixels(this.retiredSharedPixels)
+    this.retiredSharedPixels = undefined
+    if (typeof source === 'string') {
+      void releaseReaderSharedPixels(this.sharedPixels)
+      this.sharedPixels = undefined
+      this.sharedPixelsIdentity = ''
+    }
+  }
+
+  private originalImageFailed(): void {
+    const source = this.originalImageSource()
+    if (source === '') return
+    const request = this.sharedDecodeRequest
+    if (typeof source !== 'string' && request !== undefined) {
+      this.sharedFallbackKey = request.key()
+    } else {
+      this.failed()
+    }
+  }
+
+  @Computed
   private get paperTextureSize(): ReaderPaperTextureSize {
     const renderWidth = this.renderWidth()
     const renderHeight = this.renderHeight()
@@ -1506,7 +1612,7 @@ export struct ReaderPagedImage {
           this.frame.asset.kind === 'original') {
           // Full-page and cropped geometry share one native Image owner.
           Stack({ alignContent: Alignment.TopStart }) {
-            Image(this.frame.asset.uri)
+            Image(this.originalImageSource())
               .opacity(((this.quarantineOriginal || this.guardUndecodedOriginal) &&
                 this.stableDrawableIdentity !== this.originalGeometryIdentity()) ||
                 (this.hdrVisible && this.hdrOpaquePageKey === this.hdrContentKey()) ? 0 : 1)
@@ -1524,9 +1630,9 @@ export struct ReaderPagedImage {
                 y: -this.renderHeight() * this.cropRegion.y / this.cropRegion.height,
               })
               .onComplete((event): void => {
-                if (event?.loadingStatus === 1) this.completed(event.width, event.height)
+                if (event?.loadingStatus === 1) this.originalImageCompleted(event.width, event.height)
               })
-              .onError((): void => { this.failed() })
+              .onError((): void => { this.originalImageFailed() })
             if (this.hdrVisible && this.frame.asset.phase === 'displayed' &&
               (!(this.quarantineOriginal || this.guardUndecodedOriginal) ||
                 this.stableDrawableIdentity === this.originalGeometryIdentity())) {

@@ -114,6 +114,8 @@ export class ReaderAsset {
   saveUri: string
   /** Actual file dimensions, when already known by the asset provider. */
   pixelSize: ReaderImagePixelSize | null = null
+  /** Opt-in for archive originals whose native JPEG decode can stall system VSync. */
+  preferSharedMemoryDecode: boolean = false
   crop: ReaderImageCropSource | null = null
   originalAvailable: boolean = false
   notice: ReaderAssetNotice | null = null
@@ -251,6 +253,8 @@ export class ReaderSnapshot {
   /** File pixels are independent of chapter geometry and source-page metadata. */
   pixelSize: ReaderImagePixelSize | null = null
   retainedPixelSize: ReaderImagePixelSize | null = null
+  preferSharedMemoryDecode: boolean = false
+  retainedPreferSharedMemoryDecode: boolean = false
   /** Increments only when a retained candidate is promoted to the foreground claim. */
   visualRevision: number = 0
   requestId: number = 0
@@ -302,6 +306,8 @@ export class ReaderSnapshot {
     value.retainedAssetRequestId = this.retainedAssetRequestId
     value.pixelSize = this.pixelSize
     value.retainedPixelSize = this.retainedPixelSize
+    value.preferSharedMemoryDecode = this.preferSharedMemoryDecode
+    value.retainedPreferSharedMemoryDecode = this.retainedPreferSharedMemoryDecode
     value.visualRevision = this.visualRevision
     value.requestId = this.requestId
     value.loadProgressLoaded = this.loadProgressLoaded
@@ -361,6 +367,8 @@ export class ReaderSession {
     const retained = this.retiredAsset?.pixelSize
     value.pixelSize = size != null ? { width: size.width, height: size.height } : null
     value.retainedPixelSize = retained != null ? { width: retained.width, height: retained.height } : null
+    value.preferSharedMemoryDecode = this.asset?.preferSharedMemoryDecode ?? false
+    value.retainedPreferSharedMemoryDecode = this.retiredAsset?.preferSharedMemoryDecode ?? false
     return value
   }
 

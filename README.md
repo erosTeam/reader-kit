@@ -78,6 +78,14 @@ continuous reading. The native List retains the whole viewport for gestures and
 owns the image geometry, decode width and reflow. An applied width change keeps
 the visible row and its source-image position. Other callers retain full width
 and the three-quarter viewport step.
+
+A host can opt file-backed JPEG originals into shared-memory decoding for
+continuous reading. Koma uses this for local ZIP/CBZ pages after its JPEG
+hardware decoder was found to delay RenderService. The image leaf still owns
+fit and full-resolution zoom tiers, decode and display receipts, and fallback
+to the native file source. Decode is bounded to one in-flight original, and
+rows that leave the cache window discard their pending pixels. The source
+file stays available for the existing image operations.
 Continuous zoom starts an animation transaction only on double tap. Loading
 and direct gesture transforms apply without opening a layout transaction.
 Loading feedback is display-only and never owns input. The catalog canvas

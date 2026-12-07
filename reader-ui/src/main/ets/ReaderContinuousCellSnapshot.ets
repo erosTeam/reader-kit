@@ -72,7 +72,7 @@ function sameOriginalInputs(left: ReaderPagedFrame, right: ReaderPagedFrame): bo
     left.crop.top === right.crop.top && left.crop.right === right.crop.right && left.crop.bottom === right.crop.bottom &&
     a.phase === b.phase && a.sourceIndex === b.sourceIndex &&
     a.requestId === b.requestId && a.assetRequestId === b.assetRequestId && a.presentedRequestId === b.presentedRequestId &&
-    samePixelSize(a.pixelSize, b.pixelSize) &&
+    samePixelSize(a.pixelSize, b.pixelSize) && a.preferSharedMemoryDecode === b.preferSharedMemoryDecode &&
     a.uri === b.uri && a.saveUri === b.saveUri && a.variant === b.variant && a.variantIdentity === b.variantIdentity &&
     a.visualRevision === b.visualRevision && a.originalAvailable === b.originalAvailable &&
     a.informationAvailable === b.informationAvailable && a.loadProgressLoaded === b.loadProgressLoaded &&
