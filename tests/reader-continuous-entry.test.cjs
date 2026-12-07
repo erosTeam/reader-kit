@@ -53,6 +53,7 @@ function listFixture(ListType = List) {
     positionTarget: -1, positionX: 0.5, positionY: 0, rowGeometry: new Map(), geometryRevision: 0, positionEpoch: 1, viewWidth: 400, viewHeight: 800, positionTimer: 0, measureTimer: 0,
     lockedKey: '', lockedIdentity: '', zoomedKey: '', zoomedIdentity: '', cropRegions: new Map(), lastNavigation: f.state.navigationRevision,
     imageHeight: () => 2400, scheduleMeasure() {},
+    displayedRows: new Map(), updateListOptions() {}, updateRowPresentations() {},
     scroller: { scrollToIndex() {} }, getUIContext: () => ({ postFrameCallback: value => frames.push(value.action) }),
   })
   f.state.continuousCrop = () => ({ top: 0, bottom: 0 })
@@ -626,9 +627,25 @@ function continuousCellBinding() {
   const modulePath = path.join(root, 'ReaderContinuousCellSnapshot.ets')
   const Cache = fs.existsSync(modulePath)
     ? evaluate(read('ReaderContinuousCellSnapshot'), { '@reader-kit/core': core }).ReaderContinuousCellSnapshots : null
-  const Bound = evaluate(`export class Bound { project(key) { return ${binding} } }`).Bound
-  const value = new Bound(); value.cellSnapshots = Cache === null ? null : new Cache()
-  return value
+  const row = ast.statements.find(node => ts.isClassDeclaration(node) &&
+    node.name?.text === 'ReaderContinuousRowPresentation')
+  const Bound = evaluate(`
+    ${row.getText(ast)}
+    export class Bound {
+      ${methods('ReaderContinuousSurface', 'ReaderContinuousList',
+        ['rowPresentation', 'attachRow', 'updateRow', 'updateRowPresentations',
+          'horizontal', 'webtoonImageWidth', 'imageExtent', 'imageAspectRatio', 'rotates'])}
+      project(key) {
+        const row = this.rowPresentation(key)
+        this.updateRowPresentations()
+        return ${binding}
+      }
+    }`, {}, { readerPolicyRotatesPage: core.readerPolicyRotatesPage,
+    readerPagedFrameAspectRatio: core.readerPagedFrameAspectRatio }).Bound
+  return Object.assign(new Bound(), { cellSnapshots: new Cache(), displayedRows: new Map(),
+    viewWidth: 400, viewHeight: 800, appliedWebtoonWidthRatio: 1,
+    getUIContext: () => ({ px2vp: value => value, vp2px: value => value }),
+  })
 }
 function continuousCellState() {
   const f = fixture(800, 1600), state = f.state

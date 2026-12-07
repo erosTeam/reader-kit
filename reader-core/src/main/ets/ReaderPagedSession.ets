@@ -2077,11 +2077,16 @@ export class ReaderPagedSession {
       navigationRevision !== this.navigationRevision || this.continuousStart < 0 ||
       index < this.continuousStart || index > this.continuousEnd || itemKey !== this.displayKeys[index] ||
       !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return false
-    const frame = this.framesAt(index).find((candidate: ReaderPagedFrame): boolean =>
-      candidate.slotId === slotId && candidate.asset.assetRequestId === requestId &&
-      candidate.asset.phase === 'displayed' && candidate.asset.kind === 'original')
-    if (frame === undefined || requestId === 0 || frame.part.pageKey === null) return false
-    const anchor = new ReaderReadingAnchor(frame.part.unit, frame.part.pageKey, frame.part.sourceIndex, x, y)
+    const row = this.continuousRows[index]
+    if (row === undefined) return false
+    const unit = row.context.unit.key
+    const page = row.context.pages.get(row.index)
+    const slot = this.slots.find((candidate: ReaderPageSlot): boolean =>
+      candidate.index === row.index && candidate.unit?.key.equals(unit) === true)
+    // Fractional scroll reports can arrive at display cadence. Validate the
+    // same slot and original receipt without copying the page's render frame.
+    if (page === undefined || slot?.id !== slotId || slot.session.displayedOriginalKey(requestId) === null) return false
+    const anchor = new ReaderReadingAnchor(unit, page.key, row.index, x, y)
     const previous = this.state.observedAnchor
     const positionOnly = previous !== null && previous.unit.equals(anchor.unit) &&
       previous.pageKey === anchor.pageKey && this.state.observedSelectionId === this.state.selectionId

@@ -1450,7 +1450,7 @@ export struct ReaderPagedImage {
     // Single whole pages can start in a viewport-sized fallback before their
     // catalog geometry settles. Choose a decode level for the visible pixels,
     // using the actual asset size even on the first layout of an enhancement.
-    const pixelUnit = this.getUIContext().px2vp(1)
+    const context = this.getUIContext()
     // A continuous row is full-width. Use the List's measured width on its
     // first decode so the Image's later area callback does not change the tier.
     const rowWidth = this.continuousDecodeWidth > 1 ? this.continuousDecodeWidth : this.paintWidth()
@@ -1458,13 +1458,20 @@ export struct ReaderPagedImage {
     const region = frame.crop.region(frame.part)
     const decodeWidth = (this.rotateClockwise ? rowHeight : rowWidth) / region.width
     const decodeHeight = (this.rotateClockwise ? rowWidth : rowHeight) / region.height
-    const fitScale = Math.min(decodeWidth / size.width, decodeHeight / size.height) / pixelUnit
-    if (fitScale <= 0 || fitScale > (continuous ? 7 / 8 : 0.5)) return ReaderImageDecodeModifier.fit
-    // JPEG supports eighth-size decode steps. Stay at or above the visible
-    // density instead of falling back to full-size just above half resolution.
-    let level = fitScale > 0.5 ? Math.ceil(fitScale * 8) / 8 : 0.5
-    while (level / 2 >= fitScale) level /= 2
-    return new ReaderImageDecodeModifier('fit', size.width * level * pixelUnit, size.height * level * pixelUnit,
+    const fitScale = Math.min(context.vp2px(decodeWidth) / size.width, context.vp2px(decodeHeight) / size.height)
+    if (!Number.isFinite(fitScale) || fitScale <= 0 || fitScale > (continuous ? 7 / 8 : 0.5)) {
+      return ReaderImageDecodeModifier.fit
+    }
+    // Shared PixelMaps can request the measured viewport density directly.
+    // Using a half-size JPEG tier for a quarter-width viewport creates a much
+    // larger texture at every page change. Zoom still requests the full file.
+    let level = fitScale
+    if (!continuous || !frame.asset.preferSharedMemoryDecode) {
+      // Keep the native file Image's established decode tiers.
+      level = fitScale > 0.5 ? Math.ceil(fitScale * 8) / 8 : 0.5
+      while (level / 2 >= fitScale) level /= 2
+    }
+    return new ReaderImageDecodeModifier('fit', context.px2vp(size.width * level), context.px2vp(size.height * level),
       continuous ? level : 1)
   }
 
@@ -1477,7 +1484,7 @@ export struct ReaderPagedImage {
       !this.originalMountReady()) return undefined
     const scale = this.decodeModifier.continuousPreviewScale
     return new ReaderSharedImageRequest(this.drawableIdentity(), asset.uri.substring(7),
-      Math.max(1, Math.round(size.width * scale)), Math.max(1, Math.round(size.height * scale)),
+      Math.max(1, Math.ceil(size.width * scale)), Math.max(1, Math.ceil(size.height * scale)),
       size.width, size.height)
   }
 

@@ -68,8 +68,12 @@ follows the coherent change; do not adjust behavior through repeated test runs.
 
 In continuous mode a new original's successful presentation and measured
 dimensions belong to the same snapshot. The native List consumes them together.
-Only visible-position observation advances reading progress. Vertical is the
-default continuous axis for existing hosts. Horizontal continuous uses the same
+Only visible-position observation advances reading progress. Native rows publish
+their own drawable and dimensions. An asset update for another row can leave
+the current row's properties untouched. Continuous visibility validates the
+current slot and request directly so progress sampling can keep exact offsets
+without copying the render frame. Vertical is the default continuous axis for
+existing hosts. Horizontal continuous uses the same
 native List and source order, fits page height to the viewport, and lets layout
 direction place the leading edge without reversing page indices or chapter order. Its chapter/policy
 check can use `displayPolicyForUnit` without rebuilding the render window.
@@ -83,7 +87,9 @@ A host can opt file-backed JPEG originals into shared-memory decoding for
 continuous reading. Koma uses this for local ZIP/CBZ pages after its JPEG
 hardware decoder was found to delay RenderService. The image leaf still owns
 fit and full-resolution zoom tiers, decode and display receipts, and fallback
-to the native file source. Decode is bounded to one in-flight original, and
+to the native file source. The shared PixelMap uses the measured viewport pixel
+density at fit scale so large JPEGs can avoid a jump to the next native decode
+tier and the associated GPU texture allocation. Decode is bounded to one in-flight original, and
 rows that leave the cache window discard their pending pixels. The source
 file stays available for the existing image operations.
 Continuous zoom starts an animation transaction only on double tap. Loading

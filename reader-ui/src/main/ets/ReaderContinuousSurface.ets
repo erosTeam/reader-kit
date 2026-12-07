@@ -22,6 +22,24 @@ export const READER_CONTINUOUS_DEFAULT_TURN_DISTANCE: number = 0.75
 type ReaderContinuousBoundaryHandler = (direction: ReaderBoundaryDirection, topology: number,
   navigation: number, edgeKey: string, stillAtEdge: () => boolean) => void
 
+type ReaderContinuousRowKind = 'body' | 'previous' | 'next'
+
+@ObservedV2
+class ReaderContinuousRowPresentation {
+  readonly key: string
+  @Trace kind: ReaderContinuousRowKind = 'body'
+  @Trace continuationFailed: boolean = false
+  @Trace cell: ReaderContinuousCellSnapshot
+  @Trace width: number = 1
+  @Trace height: number = 1
+  @Trace rotated: boolean = false
+
+  constructor(key: string, cell: ReaderContinuousCellSnapshot) {
+    this.key = key
+    this.cell = cell
+  }
+}
+
 class ReaderContinuousIndexSource implements IDataSource {
   private keys: string[]
   private listeners: DataChangeListener[] = []
@@ -179,6 +197,12 @@ struct ReaderContinuousList {
   private inputConnection: number = 0
   private source: ReaderContinuousIndexSource = new ReaderContinuousIndexSource([])
   private cellSnapshots: ReaderContinuousCellSnapshots = new ReaderContinuousCellSnapshots()
+  private displayedRows: Map<string, ReaderContinuousRowPresentation> = new Map()
+  private initialNativeIndex: number = 0
+  @Local private renderHorizontal: boolean = false
+  @Local private renderRtl: boolean = false
+  @Local private renderReady: boolean = false
+  @Local private renderCacheDepth: number = 1
   private scroller: ListScroller = new ListScroller()
   private nativeReady: Map<string, string> = new Map()
   @Local private viewWidth: number = 1
@@ -359,6 +383,8 @@ struct ReaderContinuousList {
     this.lastNavigation = this.snapshot.navigationRevision
     this.first = this.snapshot.continuousIndex + this.leadingCatalogRows
     this.last = this.first
+    this.initialNativeIndex = this.first
+    this.updateListOptions()
     this.entryAnchorKey = this.entryTransition === null && this.snapshot.kind === 'original'
       ? this.snapshot.displayKeys[this.snapshot.continuousIndex] ?? '' : ''
     this.reportExternalLock()
@@ -366,6 +392,7 @@ struct ReaderContinuousList {
 
   aboutToDisappear(): void {
     this.disposed = true
+    this.displayedRows.clear()
     this.input?.disconnect(this.inputConnection)
     this.positionTarget = -1
     this.entryTransition?.cancel()
@@ -386,7 +413,9 @@ struct ReaderContinuousList {
     const positionedKey = this.positionTarget >= 0
       ? this.source.getData(this.positionTarget + this.leadingCatalogRows) ?? '' : ''
     this.leadingCatalogRows = this.snapshot.continuousPredecessorKey.length > 0 ? 1 : 0
+    this.updateListOptions()
     this.source.update(this.nativeKeys())
+    this.updateRowPresentations()
     if (positionedKey.length > 0) this.positionTarget = this.snapshot.displayKeys.indexOf(positionedKey)
     if (this.continuationAnchorKey.length > 0 && this.lastNavigation === this.snapshot.navigationRevision) {
       const continued = this.snapshot.displayKeys.indexOf(this.continuationAnchorKey)
@@ -845,6 +874,57 @@ struct ReaderContinuousList {
     this.continuationAnchorAtEnd = atEnd
   }
 
+  private updateListOptions(): void {
+    this.renderHorizontal = this.horizontal()
+    this.renderRtl = this.rtl()
+    this.renderReady = this.snapshot.phase === 'ready'
+    this.renderCacheDepth = this.snapshot.nativeCacheDepth
+  }
+
+  @Monitor('viewWidth', 'viewHeight', 'appliedWebtoonWidthRatio', 'entryTransition.phase')
+  updateRowPresentations(): void {
+    this.displayedRows.forEach((row: ReaderContinuousRowPresentation): void => this.updateRow(row))
+  }
+
+  private rowPresentation(key: string): ReaderContinuousRowPresentation {
+    const existing = this.displayedRows.get(key)
+    if (existing !== undefined) return existing
+    const row = new ReaderContinuousRowPresentation(key,
+      this.cellSnapshots.forItem(this.snapshot, key, this.entryTransition?.pending() !== true))
+    this.attachRow(row)
+    return row
+  }
+
+  private attachRow(row: ReaderContinuousRowPresentation): void {
+    this.displayedRows.set(row.key, row)
+    this.updateRow(row)
+  }
+
+  private detachRow(row: ReaderContinuousRowPresentation): void {
+    if (this.displayedRows.get(row.key) === row) this.displayedRows.delete(row.key)
+  }
+
+  private updateRow(row: ReaderContinuousRowPresentation): void {
+    // The List observes only the inputs of each mounted row. Selection or decode
+    // changes elsewhere still reach commands and leases through the full snapshot.
+    const key = row.key
+    const snapshot = this.snapshot
+    const previous = snapshot.continuousPredecessorKey === key
+    const next = snapshot.continuousContinuationKey === key
+    row.kind = previous ? 'previous' : next ? 'next' : 'body'
+    row.continuationFailed = previous ? snapshot.continuousPredecessorFailed :
+      next && snapshot.continuousContinuationFailed
+    const cell = this.cellSnapshots.forItem(snapshot, key, this.entryTransition?.pending() !== true)
+    const index = cell.displayIndex
+    const horizontal = this.horizontal()
+    const extent = this.imageExtent(index)
+    row.width = horizontal ? previous || next ? Math.max(this.viewWidth, extent) : extent :
+      previous || next ? this.viewWidth : this.webtoonImageWidth()
+    row.height = horizontal ? this.viewHeight : previous || next ? Math.max(this.viewHeight, extent) : extent
+    row.rotated = this.rotates(index)
+    row.cell = cell
+  }
+
   private nativeKeys(): string[] {
     const previous = this.snapshot.continuousPredecessorKey
     const next = this.snapshot.continuousContinuationKey
@@ -853,34 +933,34 @@ struct ReaderContinuousList {
   }
 
   @Builder
-  private Continuation(key: string, previous: boolean) {
+  private Continuation(row: ReaderContinuousRowPresentation) {
     Stack() {
-      if (previous ? this.snapshot.continuousPredecessorFailed : this.snapshot.continuousContinuationFailed) {
+      if (row.continuationFailed) {
         ReaderFailurePanel({
           page: 1, catalog: true, compact: true, retryEnabled: this.active,
           onRetry: (): void => {
-            this.onContinuationRetry(key, this.createdRevision, this.snapshot.navigationRevision)
+            this.onContinuationRetry(row.key, this.createdRevision, this.snapshot.navigationRevision)
           },
         })
       } else {
         ReaderLoadingStage({ label: $r('app.string.rkit_loading_resolving'), loadingInk: this.loadingInk })
       }
     // Reserve enough room for the current chapter to leave the viewport.
-    }.width(this.horizontal() ? Math.max(this.viewWidth, this.imageExtent(-1)) : this.viewWidth)
-      .height(this.horizontal() ? this.viewHeight : Math.max(this.viewHeight, this.imageExtent(-1)))
-      .id(previous ? 'rkit-continuous-previous-catalog' : 'rkit-continuous-next-catalog')
+    }.width(row.width)
+      .height(row.height)
+      .id(row.kind === 'previous' ? 'rkit-continuous-previous-catalog' : 'rkit-continuous-next-catalog')
       .gesture(TapGesture({ count: 1 }).onAction((event?: GestureEvent): void => {
         const location = event?.tapLocation
-        if (location !== undefined) this.imageTap(key, location.windowX, location.windowY)
+        if (location !== undefined) this.imageTap(row.key, location.windowX, location.windowY)
       }))
   }
 
   @Builder
-  private BodyCell(key: string) {
+  private BodyCell(row: ReaderContinuousRowPresentation, key: string) {
     ReaderContinuousCell({
       imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
       doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
-      snapshot: this.cellSnapshots.forItem(this.snapshot, key, this.entryTransition?.pending() !== true),
+      snapshot: row.cell,
       entryTransition: this.entryTransition,
       entryPosition: this.entryPosition?.key === key ? this.entryPosition : null,
       waitingForEntryAnchor: this.waitingForEntryAnchor(key),
@@ -891,8 +971,7 @@ struct ReaderContinuousList {
         (this.lockedKey.length === 0 || this.lockedKey === key),
       onLock: (identity: string, locked: boolean): void => { this.onImageLock(key, identity, locked) },
       onZoomedChange: (identity: string, zoomed: boolean): void => { this.onImageZoomed(key, identity, zoomed) },
-      imageWidth: this.imageWidth(this.snapshot.displayKeys.indexOf(key)), imageHeight: this.imageHeight(this.snapshot.displayKeys.indexOf(key)),
-      rotateClockwise: this.rotates(this.snapshot.displayKeys.indexOf(key)),
+      imageWidth: row.width, imageHeight: row.height, rotateClockwise: row.rotated,
       onRetry: (slot: number, request: number): void => {
         this.onRetry(this.createdRevision, key, slot, request)
       },
@@ -925,48 +1004,53 @@ struct ReaderContinuousList {
   }
 
   @Builder
-  private WebtoonMargin(key: string) {
+  private WebtoonMargin(row: ReaderContinuousRowPresentation) {
     Blank()
       .layoutWeight(1)
-      .height(this.imageHeight(this.snapshot.displayKeys.indexOf(key)))
+      .height(row.height)
       .gesture(TapGesture({ count: 1 }).onAction((event?: GestureEvent): void => {
         const location = event?.tapLocation
-        if (location !== undefined) this.imageTap(key, location.windowX, location.windowY)
+        if (location !== undefined) this.imageTap(row.key, location.windowX, location.windowY)
       }))
   }
 
+  @Builder
+  private RenderRow(row: ReaderContinuousRowPresentation) {
+    ListItem() {
+      if (row.kind !== 'body') {
+        this.Continuation(row)
+      } else {
+        // Keep the cell mounted when toggling between fitted and full
+        // width. Margins are siblings, so they never compete with zoom.
+        Row() {
+          if (!this.renderHorizontal && this.appliedWebtoonWidthRatio < 1) this.WebtoonMargin(row)
+          this.BodyCell(row, row.key)
+          if (!this.renderHorizontal && this.appliedWebtoonWidthRatio < 1) this.WebtoonMargin(row)
+        }
+        .width(this.renderHorizontal ? row.width : this.viewWidth)
+      }
+    }
+      .zIndex(this.lockedKey === row.key ? 1 : 0)
+      .onAppear((): void => { this.attachRow(row) })
+      .onDisAppear((): void => { this.detachRow(row) })
+      .onAreaChange((_old: Area, area: Area): void => {
+        this.onRowGeometry(row.key, Number(this.horizontal() ? area.width : area.height))
+      })
+  }
+
   build() {
-    List({ initialIndex: this.snapshot.continuousIndex + this.leadingCatalogRows, scroller: this.scroller,
+    List({ initialIndex: this.initialNativeIndex, scroller: this.scroller,
       space: normalizedReaderPageGap(this.pageGap) }) {
       LazyForEach(this.source, (key: string) => {
-        ListItem() {
-          if (key === this.snapshot.continuousPredecessorKey) {
-            this.Continuation(key, true)
-          } else if (key === this.snapshot.continuousContinuationKey) {
-            this.Continuation(key, false)
-          } else {
-            // Keep the cell mounted when toggling between fitted and full
-            // width. Margins are siblings, so they never compete with zoom.
-            Row() {
-              if (!this.horizontal() && this.appliedWebtoonWidthRatio < 1) this.WebtoonMargin(key)
-              this.BodyCell(key)
-              if (!this.horizontal() && this.appliedWebtoonWidthRatio < 1) this.WebtoonMargin(key)
-            }
-            .width(this.horizontal() ? this.imageWidth(this.snapshot.displayKeys.indexOf(key)) : this.viewWidth)
-          }
-        }
-          .zIndex(this.lockedKey === key ? 1 : 0)
-          .onAreaChange((_old: Area, area: Area): void => {
-            this.onRowGeometry(key, Number(this.horizontal() ? area.width : area.height))
-          })
+        this.RenderRow(this.rowPresentation(key))
       }, (key: string): string => readerElementKey(key))
     }
-    .width('100%').height('100%').cachedCount(this.snapshot.nativeCacheDepth)
-    .listDirection(this.horizontal() ? Axis.Horizontal : Axis.Vertical)
-    .direction(this.horizontal() ? this.rtl() ? Direction.Rtl : Direction.Ltr : Direction.Auto)
+    .width('100%').height('100%').cachedCount(this.renderCacheDepth)
+    .listDirection(this.renderHorizontal ? Axis.Horizontal : Axis.Vertical)
+    .direction(this.renderHorizontal ? this.renderRtl ? Direction.Rtl : Direction.Ltr : Direction.Auto)
     .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
     .maintainVisibleContentPosition(true)
-    .enableScrollInteraction(this.active && this.snapshot.phase === 'ready' && !this.pendingPosition && this.lockedKey.length === 0)
+    .enableScrollInteraction(this.active && this.renderReady && !this.pendingPosition && this.lockedKey.length === 0)
     .id('rkit-continuous-list')
     .onTouch((event: TouchEvent): void => { this.handleBoundaryTouch(event) })
     .onAreaChange((_old: Area, area: Area): void => {
