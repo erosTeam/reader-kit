@@ -91,7 +91,10 @@ to the native file source. The shared PixelMap uses the measured viewport pixel
 density at fit scale so large JPEGs can avoid a jump to the next native decode
 tier and the associated GPU texture allocation. Decode is bounded to one in-flight original, and
 rows that leave the cache window discard their pending pixels. The source
-file stays available for the existing image operations.
+file stays available for the existing image operations. In fit-optimized
+single-page and spread layouts, the same file-backed JPEG opt-in asks the
+native Image for each whole, unrotated, uncropped page's measured display
+pixels at normal zoom. Magnification still requests the original pixels.
 Continuous zoom starts an animation transaction only on double tap. Loading
 and direct gesture transforms apply without opening a layout transaction.
 Loading feedback is display-only and never owns input. The catalog canvas

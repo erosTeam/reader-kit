@@ -1442,9 +1442,12 @@ export struct ReaderPagedImage {
     const frame = this.frame
     const size = frame.asset.pixelSize
     const continuous = this.continuousDecodeWidth > 0
+    const archiveFit = !continuous && frame.asset.kind === 'original' && frame.asset.preferSharedMemoryDecode &&
+      this.allocatedWidth > 1 && this.allocatedHeight > 1
     if (size === null || !Number.isFinite(size.width) || !Number.isFinite(size.height) ||
       size.width <= 0 || size.height <= 0 || (!continuous &&
-      (!this.fitDecodeToContent || this.rotateClockwise || frame.part.fragment !== 'whole' || frame.crop.applied()))) {
+      ((!this.fitDecodeToContent && !archiveFit) || this.rotateClockwise ||
+        frame.part.fragment !== 'whole' || frame.crop.applied()))) {
       return ReaderImageDecodeModifier.fit
     }
     // Single whole pages can start in a viewport-sized fallback before their
@@ -1461,6 +1464,12 @@ export struct ReaderPagedImage {
     const fitScale = Math.min(context.vp2px(decodeWidth) / size.width, context.vp2px(decodeHeight) / size.height)
     if (!Number.isFinite(fitScale) || fitScale <= 0 || fitScale > (continuous ? 7 / 8 : 0.5)) {
       return ReaderImageDecodeModifier.fit
+    }
+    if (archiveFit) {
+      // Use each cell's measured physical pixels for whole archive JPEGs.
+      // Keep the native file Image and its cache. Zoom still uses the full file.
+      return new ReaderImageDecodeModifier('fit', context.px2vp(Math.ceil(size.width * fitScale)),
+        context.px2vp(Math.ceil(size.height * fitScale)))
     }
     // Shared PixelMaps can request the measured viewport density directly.
     // Using a half-size JPEG tier for a quarter-width viewport creates a much
