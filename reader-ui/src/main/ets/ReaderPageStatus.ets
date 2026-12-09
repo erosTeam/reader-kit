@@ -1,11 +1,14 @@
 import { ReaderStatusText } from './ReaderStatusText'
 import { ReaderEnhancementStatus } from './ReaderEnhancementStatus'
 
+export const READER_PERSISTENT_STATUS_BOTTOM_MARGIN_VP = 8
+
 /** Passive reading status, outlined for both light and dark original pages. */
 @ComponentV2
 export struct ReaderPageStatus {
   @Require @Param value: string
   @Param bottomMargin: number = 0
+  @Param minHeight: number = 0
   @Param showPageNumber: boolean = true
   @Require @Param pageNumberFontSize: number
   @Param showEnhancement: boolean = false
@@ -32,6 +35,7 @@ export struct ReaderPageStatus {
           onToggle: (): void => { this.onToggleEnhancement() } })
       }
     }.width('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+      .constraintSize({ minHeight: this.minHeight })
       .margin({ bottom: this.bottomMargin })
       .hitTestBehavior((this.enhancementToggleAvailable || this.enhancementSessionToggleAvailable) ? HitTestMode.Transparent : HitTestMode.None)
   }

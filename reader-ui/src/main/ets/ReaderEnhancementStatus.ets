@@ -2,7 +2,7 @@ import { ColorMetrics } from '@kit.ArkUI'
 import { READER_ENHANCEMENT_ACTIVE_ALPHA, readerEnhancementContentColor } from './ReaderEnhancementContrast'
 
 const ENHANCEMENT_STATUS_ICON_SIZE: number = 14
-const ENHANCEMENT_STATUS_BUTTON_SIZE: number = 22
+export const ENHANCEMENT_STATUS_BUTTON_SIZE: number = 22
 const ENHANCEMENT_STATUS_IDLE_OPACITY: number = 0.78
 const ENHANCEMENT_STATUS_DISABLED_OPACITY: number = 0.39
 

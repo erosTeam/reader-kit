@@ -11,7 +11,8 @@ import { ReaderPagedSession, ReaderPagedSnapshot, ReaderReadingAnchor, ReaderUni
 import { ReaderPagerCommand, ReaderPagerSurface } from './ReaderPagerSurface'
 import { ReaderContinuousSurface, READER_CONTINUOUS_DEFAULT_TURN_DISTANCE } from './ReaderContinuousSurface'
 import { ReaderChrome, ReaderRuntimePolicyIntent } from './ReaderChrome'
-import { ReaderPageStatus } from './ReaderPageStatus'
+import { ReaderPageStatus, READER_PERSISTENT_STATUS_BOTTOM_MARGIN_VP } from './ReaderPageStatus'
+import { ENHANCEMENT_STATUS_BUTTON_SIZE } from './ReaderEnhancementStatus'
 import { ReaderThumbnailRail } from './ReaderThumbnailRail'
 import { BusinessError } from '@kit.BasicServicesKit'
 import { Binding } from '@kit.ArkUI'
@@ -73,6 +74,8 @@ export struct ReaderSurface {
   @Param catalogFailureAction: (() => Promise<void>) | null = null
   @Param showPageNumber: boolean = true
   @Param pageNumberFontSize: number = 14
+  /** The height in vp of a companion bottom row. Zero keeps intrinsic page status sizing. */
+  @Param pageStatusAlignmentHeight: number = 0
   /** Hides only the persistent badge. The toolbar retains the native HD actions. */
   @Param showPersistentEnhancement: boolean = true
   /** Preferred grouped capability. Legacy scalar inputs remain temporarily source-compatible. */
@@ -1095,10 +1098,22 @@ export struct ReaderSurface {
     }.hitTestBehavior(HitTestMode.None)
   }
 
+  private pageStatusMinHeight(): number {
+    return this.pageStatusAlignmentHeight > 0
+      ? Math.max(this.pageStatusAlignmentHeight, ENHANCEMENT_STATUS_BUTTON_SIZE) : 0
+  }
+
+  private pageStatusBottomMargin(): number {
+    // Hold the center steady when HD appears or disappears, while keeping its full touch target.
+    const extraHeight = this.pageStatusMinHeight() - this.pageStatusAlignmentHeight
+    return this.bottomInset + Math.max(0, READER_PERSISTENT_STATUS_BOTTOM_MARGIN_VP - extraHeight / 2)
+  }
+
   @Builder
   private PersistentPageStatus(bottomMargin: number) {
     ReaderPageStatus({ value: `${(this.state.anchor?.sourceIndexHint ?? 0) + 1} / ${this.state.unit?.pageCount ?? 0}`,
-      bottomMargin, showPageNumber: this.showPageNumber, pageNumberFontSize: this.pageNumberFontSize,
+      bottomMargin, minHeight: this.pageStatusMinHeight(),
+      showPageNumber: this.showPageNumber, pageNumberFontSize: this.pageNumberFontSize,
       showEnhancement: this.showPersistentEnhancement && this.showEnhancementStatus(),
       enhancementProcessing: this.enhancementVisible() && this.enhancementProcessing(),
       enhancementApplied: this.enhancementVisible() && this.enhancementApplied(),
@@ -1370,9 +1385,10 @@ export struct ReaderSurface {
         Column({ space: 4 }) {
           this.HostBottomStatus()
           if (this.hasPageStatus()) this.PersistentPageStatus(0)
-        }.width('100%').margin({ bottom: this.bottomInset + 8 }).hitTestBehavior(HitTestMode.Transparent)
+        }.width('100%').margin({ bottom: this.hasPageStatus() ? this.pageStatusBottomMargin() :
+          this.bottomInset + READER_PERSISTENT_STATUS_BOTTOM_MARGIN_VP }).hitTestBehavior(HitTestMode.Transparent)
       } else if (this.hasPageStatus()) {
-        this.PersistentPageStatus(this.bottomInset + 8)
+        this.PersistentPageStatus(this.pageStatusBottomMargin())
       }
       }.width('100%').height('100%').opacity(this.bodyOpacity)
     }.width('100%').height('100%').backgroundColor(Color.Transparent).id('rkit-reading-surface')

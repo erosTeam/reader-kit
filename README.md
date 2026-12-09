@@ -25,6 +25,9 @@ three different lifecycle implementations for a shared invariant.
 Passive reading overlays can reuse the page number's outlined text through
 `ReaderStatusText`. A host can match its page number to a companion overlay
 using `ReaderSurface.pageNumberFontSize`, whose default remains 14 vp.
+A companion bottom row can use `READER_PERSISTENT_STATUS_BOTTOM_MARGIN_VP`
+and supply its height as `ReaderSurface.pageStatusAlignmentHeight`. The
+labels then share a center line and the HD hit target keeps its full size.
 
 Host overflow actions may provide a compact badge with their own label and
 colors. The badge only changes the row label presentation. Grouping, checked
