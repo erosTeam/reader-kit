@@ -22,6 +22,10 @@ three different lifecycle implementations for a shared invariant.
 | Host root transition | Valid source claim, source-to-target thumbnail flight, current return-target measurement and source restoration |
 
 
+Passive reading overlays can reuse the page number's outlined text through
+`ReaderStatusText`. A host can match its page number to a companion overlay
+using `ReaderSurface.pageNumberFontSize`, whose default remains 14 vp.
+
 Host overflow actions may provide a compact badge with their own label and
 colors. The badge only changes the row label presentation. Grouping, checked
 state and stale navigation guards still follow the original action contract.

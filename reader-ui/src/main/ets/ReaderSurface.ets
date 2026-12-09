@@ -72,6 +72,7 @@ export struct ReaderSurface {
   @Param catalogFailureActionLabel: (() => string) | null = null
   @Param catalogFailureAction: (() => Promise<void>) | null = null
   @Param showPageNumber: boolean = true
+  @Param pageNumberFontSize: number = 14
   /** Hides only the persistent badge. The toolbar retains the native HD actions. */
   @Param showPersistentEnhancement: boolean = true
   /** Preferred grouped capability. Legacy scalar inputs remain temporarily source-compatible. */
@@ -1097,7 +1098,7 @@ export struct ReaderSurface {
   @Builder
   private PersistentPageStatus(bottomMargin: number) {
     ReaderPageStatus({ value: `${(this.state.anchor?.sourceIndexHint ?? 0) + 1} / ${this.state.unit?.pageCount ?? 0}`,
-      bottomMargin, showPageNumber: this.showPageNumber,
+      bottomMargin, showPageNumber: this.showPageNumber, pageNumberFontSize: this.pageNumberFontSize,
       showEnhancement: this.showPersistentEnhancement && this.showEnhancementStatus(),
       enhancementProcessing: this.enhancementVisible() && this.enhancementProcessing(),
       enhancementApplied: this.enhancementVisible() && this.enhancementApplied(),
