@@ -37,6 +37,9 @@ Double-tap zoom uses one animation duration and gesture-lock delay across
 paged and continuous layouts. Other animation durations belong to the
 components that own their respective transitions.
 
+The host may hide the persistent HD badge independently of the toolbar.
+Both the canvas and toolbar still use the same enhancement and gesture state.
+
 Temporarily hiding an enhanced image keeps its completed recipe within the
 current resource window. Restoring that recipe does not restart enhancement.
 The native slot can reuse the same page's previously displayed default file

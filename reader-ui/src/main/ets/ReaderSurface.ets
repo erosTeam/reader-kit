@@ -72,6 +72,8 @@ export struct ReaderSurface {
   @Param catalogFailureActionLabel: (() => string) | null = null
   @Param catalogFailureAction: (() => Promise<void>) | null = null
   @Param showPageNumber: boolean = true
+  /** Hides only the persistent badge. The toolbar retains the native HD actions. */
+  @Param showPersistentEnhancement: boolean = true
   /** Preferred grouped capability. Legacy scalar inputs remain temporarily source-compatible. */
   @Param tapPolicy: ReaderTapPolicy | null = null
   @Param tapZoneResolver: ((xFraction: number, yFraction: number, layout: ReaderLayout) => ReaderTapAction) | null = null
@@ -1080,7 +1082,8 @@ export struct ReaderSurface {
   }
 
   private hasPageStatus(): boolean {
-    return (this.showPageNumber || this.showEnhancementStatus()) && this.state.unit !== null &&
+    return (this.showPageNumber || (this.showPersistentEnhancement && this.showEnhancementStatus())) &&
+      this.state.unit !== null &&
       this.state.unit.pageCount > 0
   }
 
@@ -1095,12 +1098,12 @@ export struct ReaderSurface {
   private PersistentPageStatus(bottomMargin: number) {
     ReaderPageStatus({ value: `${(this.state.anchor?.sourceIndexHint ?? 0) + 1} / ${this.state.unit?.pageCount ?? 0}`,
       bottomMargin, showPageNumber: this.showPageNumber,
-      showEnhancement: this.showEnhancementStatus(),
+      showEnhancement: this.showPersistentEnhancement && this.showEnhancementStatus(),
       enhancementProcessing: this.enhancementVisible() && this.enhancementProcessing(),
       enhancementApplied: this.enhancementVisible() && this.enhancementApplied(),
       enhancementEnabled: this.enhancementEnabledForCurrentUnit(),
-      enhancementToggleAvailable: this.temporaryVariantToggleAvailable(), accent: this.accent,
-      enhancementSessionToggleAvailable: this.enhancementSessionToggleAvailable(),
+      enhancementToggleAvailable: this.showPersistentEnhancement && this.temporaryVariantToggleAvailable(), accent: this.accent,
+      enhancementSessionToggleAvailable: this.showPersistentEnhancement && this.enhancementSessionToggleAvailable(),
       onToggleEnhancementSession: (): void => { this.toggleEnhancementSession() },
       onToggleEnhancement: (): void => { this.toggleTemporaryVariant() } })
   }
