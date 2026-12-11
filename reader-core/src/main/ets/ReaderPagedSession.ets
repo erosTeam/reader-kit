@@ -2388,18 +2388,20 @@ export class ReaderPagedSession {
     })
   }
 
+  // A returned edge unit identifies an explicit forward attempt without a resolved neighbor.
+  // The host may still be resolving its catalog, so the return alone cannot confirm the end.
   requestContinuousBoundary(topology: number, navigation: number, direction: 'previous' | 'next' = 'previous',
-    edgeKey: string = '', stillAtEdge: () => boolean = (): boolean => false): void {
+    edgeKey: string = '', stillAtEdge: () => boolean = (): boolean => false): ReaderUnitKey | null {
     if (!this.active || this.state.phase !== 'ready' || this.state.policy.layout !== 'continuous' ||
-      topology !== this.topologyRevision || navigation !== this.navigationRevision) return
+      topology !== this.topologyRevision || navigation !== this.navigationRevision) return null
     if (direction === 'previous') {
       this.prepareWindowAdjacent(true)
-      return
+      return null
     }
     const edge = this.continuousRows.find((row: ReaderContinuousRow): boolean => row.key === edgeKey)
-    if (edge === undefined || edge.index + 1 !== edge.context.unit.pageCount) return
+    if (edge === undefined || edge.index + 1 !== edge.context.unit.pageCount) return null
     const next = this.catalog.adjacent(edge.context.unit.copy(), 'next')
-    if (next === null) return
+    if (next === null) return stillAtEdge() ? edge.context.unit.key.copy() : null
     // Preserve a real edge swipe while the catalog is in flight. The first
     // image can still be loading when the native list moves into its row.
     void this.prepareContinuousAdjacent(next, 'next', true).then((ready: boolean): void => {
@@ -2412,6 +2414,7 @@ export class ReaderPagedSession {
       this.selectContinuousRow(index)
       this.seekSource(0, next, navigation)
     })
+    return null
   }
 
   retryContinuousContinuation(key: string, topology: number, navigation: number): void {

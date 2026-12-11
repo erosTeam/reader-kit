@@ -160,6 +160,8 @@ export struct ReaderSurface {
   @BuilderParam titleControl?: (params: Binding<ReaderTitleParams>) => void
   @Param openingPreview: ReaderOpeningPreview | null = null
   @Event onClose: (context: ReaderCloseContext | null) => void = () => {}
+  /** A manual next action exhausted the surface and has no resolved adjacent unit. */
+  @Event onForwardBoundary: (unit: ReaderUnitKey) => void = () => {}
   /** Raw Image presentation, before core incorporates the measured original geometry. */
   @Event onAssetPresented: (slotId: number, requestId: number, success: boolean, width: number, height: number) => void =
     () => {}
@@ -855,11 +857,18 @@ export struct ReaderSurface {
 
   private requestBoundaryChapter(direction: 'previous' | 'next', topology: number, navigation: number): void {
     const current = this.session.snapshot()
-    if (current.policy.layout === 'continuous') return
-    const available = direction === 'previous' ? current.canPreviousUnit : current.canNextUnit
-    if (!available || topology !== current.topologyRevision || navigation !== current.navigationRevision ||
+    if (current.policy.layout === 'continuous' || current.phase !== 'ready' ||
+      topology !== current.topologyRevision || navigation !== current.navigationRevision ||
       current.unit === null) return
-    this.requestChapter(direction, current.unit.key)
+    const available = direction === 'previous' ? current.canPreviousUnit : current.canNextUnit
+    if (available) this.requestChapter(direction, current.unit.key)
+    else if (direction === 'next') this.reportForwardBoundary(current.unit.key)
+  }
+
+  private reportForwardBoundary(unit: ReaderUnitKey): void {
+    if (!this.active || this.closing || this.chromeDisposed || this.chromeCloseRequested ||
+      this.chapterNavigation?.busy === true) return
+    this.onForwardBoundary(unit.copy())
   }
 
   private commitChromeVisible(visible: boolean): void {
@@ -1007,6 +1016,16 @@ export struct ReaderSurface {
   private requestMove(intent: ReaderMoveIntent, continuousViewport: boolean = true): boolean {
     const before = this.session.snapshot()
     if (continuousViewport && before.policy.layout === 'continuous') return this.continuousInput.move(intent)
+    // The automatic reader retains its own stop behavior. An explicit hardware
+    // command can report the same exhausted pager edge as a tap or touch swipe.
+    if (continuousViewport && intent === 'next' && before.policy.layout !== 'continuous' &&
+      before.phase === 'ready' && before.unit !== null && !before.canNextUnit &&
+      before.pagerKeys.length > 0 && before.pagerIndex + 1 === before.pagerKeys.length &&
+      before.topologyRevision === this.state.topologyRevision &&
+      before.navigationRevision === this.state.navigationRevision) {
+      this.reportForwardBoundary(before.unit.key)
+      return false
+    }
     if (this.pageTurnAnimation && before.policy.layout !== 'continuous' &&
       before.topologyRevision === this.state.topologyRevision &&
       before.navigationRevision === this.state.navigationRevision &&
@@ -1168,7 +1187,8 @@ export struct ReaderSurface {
             },
             onBoundary: (direction: 'previous' | 'next', topology: number, navigation: number,
               edgeKey: string, stillAtEdge: () => boolean): void => {
-              this.session.requestContinuousBoundary(topology, navigation, direction, edgeKey, stillAtEdge)
+              const end = this.session.requestContinuousBoundary(topology, navigation, direction, edgeKey, stillAtEdge)
+              if (end !== null) this.reportForwardBoundary(end)
             },
             onContinuationRetry: (key: string, topology: number, navigation: number): void => {
               this.session.retryContinuousContinuation(key, topology, navigation)

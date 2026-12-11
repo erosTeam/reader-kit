@@ -16,7 +16,8 @@ function evaluate(source) {
   }).outputText, {
     exports, require: name => {
       if (name === '@reader-kit/core') return core
-      if (['./ReaderPageStatus','./ReaderThumbnailRail','./ReaderChrome'].includes(name)) return {}
+      if (['./ReaderPageStatus','./ReaderEnhancementStatus','./ReaderThumbnailRail','./ReaderChrome'].includes(name)) return {}
+      if (name === './ReaderContinuousSurface') return { READER_CONTINUOUS_DEFAULT_TURN_DISTANCE: 0.75 }
       if (name === './ReaderEntryTransition') return { ReaderEntryTransition }
       if (name === './ReaderImageEffects') return evaluate(fs.readFileSync(path.join(uiPath, 'ReaderImageEffects.ets'), 'utf8').split('interface ReaderImageEffectOverlayParams')[0])
       if (name === './ReaderChromeAppearance') return evaluate(fs.readFileSync(path.join(uiPath, 'ReaderChromeAppearance.ets'), 'utf8'))
@@ -374,6 +375,31 @@ test('unit boundary intent is accepted only for a current available adjacent uni
   surface.chapterNavigation.busy = true
   surface.requestBoundaryChapter('next', 7, 10)
   assert.deepEqual(events, [['next', 'chapter']])
+})
+
+test('explicit next signals only the current exhausted pager edge', () => {
+  const { surface, input } = scenario()
+  const key = new core.ReaderUnitKey('source', 'work', 'last')
+  const events = []
+  const state = surface.state
+  state.phase = 'ready'; state.topologyRevision = 7; state.navigationRevision = 10
+  state.unit = new core.ReaderUnit(key, 'Last', 3)
+  state.pagerKeys = ['one', 'two', 'three']; state.pagerIndex = 2
+  surface.onForwardBoundary = unit => events.push(unit.unit)
+  surface.session.snapshot = () => state
+  surface.session.selectPagerIndex = () => {}
+  surface.requestBoundaryChapter('next', 7, 9)
+  surface.requestBoundaryChapter('previous', 7, 10)
+  surface.externalMove('next', false)
+  assert.deepEqual(events, [], 'stale, backward and automatic requests stay silent')
+  state.canNextUnit = true
+  surface.requestBoundaryChapter('next', 7, 10)
+  input.move('next')
+  assert.deepEqual(events, [], 'an available chapter is never the end')
+  state.canNextUnit = false
+  surface.requestBoundaryChapter('next', 7, 10)
+  input.move('next')
+  assert.deepEqual(events, ['last', 'last'])
 })
 
 function chromeScenario() {

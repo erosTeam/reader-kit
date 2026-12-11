@@ -222,6 +222,10 @@ The following are existing preservation requirements, not new feature work:
   finish across a newer press, and the new swipe must claim its own target.
   Spread pairing and split-page decisions remain chapter-local. Hosts without
   verified adjacent-unit preparation retain their original optional capability.
+  The optional forward-boundary event comes from an explicit turn beyond the
+  native edge with no resolved successor. The host confirms whether the chapter
+  order is complete before showing end-of-reading feedback. Catalog warmup,
+  retry, and automatic reading keep their separate behavior.
 - Continuous reading presents verified adjacent chapters in one stable List.
   Rows retain their real unit/page identity; append/prepend uses incremental data
   notifications and preserves the visible key/offset. Native leases stay bounded

@@ -1928,6 +1928,20 @@ test('continuous adjacent chapters share one topology and advance only from real
 })
 
 
+test('continuous end is returned only for a current forward attempt still at the last row', async () => {
+  const { session, key, catalog } = setup({ count: 3 })
+  catalog.adjacent = () => null
+  session.setPolicy(policy({ layout: 'continuous' }))
+  await session.open(key, 2); await tick()
+  const { topologyRevision: topology, navigationRevision: navigation, displayKeys } = session.snapshot()
+  const stationary = () => true
+  assert.equal(session.requestContinuousBoundary(topology, navigation, 'next', displayKeys[1], stationary), null)
+  assert.equal(session.requestContinuousBoundary(topology, navigation - 1, 'next', displayKeys[2], stationary), null)
+  assert.equal(session.requestContinuousBoundary(topology, navigation, 'next', displayKeys[2], () => false), null)
+  assert.ok(session.requestContinuousBoundary(topology, navigation, 'next', displayKeys[2], stationary)?.equals(key))
+  session.close()
+})
+
 test('a continuous edge swipe retries a failed silent warmup with foreground interaction', async () => {
   const { session, key, catalog } = setup({ count: 3 })
   const open = catalog.open
@@ -1997,7 +2011,7 @@ test('a continuous edge swipe survives a pending catalog and moves before the ne
     const edge = state.displayKeys[2]
     assert.equal(session.reportContinuousVisible(topology, navigation, edge,
       last.slotId, last.asset.assetRequestId, .5, .7), true)
-    session.requestContinuousBoundary(topology, navigation, 'next', edge, () => atEdge)
+    assert.equal(session.requestContinuousBoundary(topology, navigation, 'next', edge, () => atEdge), null)
     assert.equal(session.snapshot().unit.key.unit, 'A')
     assert.equal(nextRequests, 1, 'the edge should join the running catalog request')
     finishCatalog(); await tick()
