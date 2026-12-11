@@ -190,8 +190,9 @@ The following are existing preservation requirements, not new feature work:
   Declarative updates
   are required; minimizing their scope does not mean prohibiting all rebuilds.
 - Preload demand rolls with navigation, range, policy and unit changes; an
-  initial warm window is not continuous preload. Transport warming is not
-  decode or visible presentation. Hosts retain their own bounded cache owners.
+  initial warm window is not continuous preload. File warming accepts up to
+  ten forward visual destinations. Native decoding keeps its independent
+  page window. Hosts retain their own bounded cache owners.
   With next-unit warming enabled, the last few source pages can prepare the
   following unit's page list before the image budget crosses the boundary.
   A growing next-unit budget keeps its pending preparation alive. Only the

@@ -816,18 +816,18 @@ test('spread preload warms every source in complete future destinations', async 
 })
 
 test('preload depth is bounded, follows continuous visible end and cancels retired demand', async () => {
-  const { session, key, calls } = setup({ count: 12, preload: true })
+  const { session, key, calls } = setup({ count: 24, preload: true })
   session.setPolicy(policy({ layout: 'continuous' }))
   session.setNeighborPreload(true)
   session.setPreloadDepth(20)
   await session.open(key, 2); await tick()
-  assert.deepEqual(calls.preload.map(call => call.index), [3, 4, 5, 6, 7])
+  assert.deepEqual(calls.preload.map(call => call.index), [3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
   const retired = calls.preload[0].cancellation
   const state = session.snapshot()
   assert.equal(session.setContinuousRange(2, 4, state.topologyRevision, state.navigationRevision), true)
   await tick()
   assert.equal(retired.isCancelled(), true)
-  assert.deepEqual(calls.preload.slice(5).map(call => call.index), [5, 6, 7, 8, 9])
+  assert.deepEqual(calls.preload.slice(10).map(call => call.index), [5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
   assert.deepEqual(session.snapshot().window.map(item => item.index), [2, 3, 4, 1, 5])
   session.setPreloadDepth(0)
   assert.equal(calls.preload.at(-1).cancellation.isCancelled(), true)

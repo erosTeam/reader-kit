@@ -12,6 +12,10 @@ import { ReaderImageInformation } from './ReaderImageInformation'
 import { ReaderImageCropBounds } from './ReaderImageCrop'
 import { ReaderProcessingCoordinator, ReaderProcessingPolicy, ReaderProcessingState } from './ReaderProcessingCoordinator'
 
+// An increased file budget must not grow the number of decoded native image slots.
+const MAX_NATIVE_PAGED_PRELOAD_DEPTH: number = 5
+const MAX_FILE_PRELOAD_DEPTH: number = 10
+
 export class ReaderPagedFrame {
   cropPending: boolean = false
   slotId: number
@@ -964,19 +968,19 @@ export class ReaderPagedSession {
 
   setPagedPreloadDepth(depth: number): void {
     if (this.disposed) return
-    const normalized = Number.isFinite(depth) ? Math.max(0, Math.min(5, Math.round(depth))) : 0
+    const normalized = Number.isFinite(depth) ? Math.max(0, Math.min(MAX_NATIVE_PAGED_PRELOAD_DEPTH, Math.round(depth))) : 0
     if (normalized === this.pagedPreloadDepth) return
     this.pagedPreloadDepth = normalized
     if (this.state.phase === 'ready') this.reconcile()
   }
 
   /**
-   * Request up to five future visual destinations from a host-owned cache
+   * Request up to ten future visual destinations from a host-owned cache
    * warmer. This never expands the native render window or owns cached files.
    */
   setPreloadDepth(depth: number): void {
     if (this.disposed) return
-    const normalized = Number.isFinite(depth) ? Math.max(0, Math.min(5, Math.round(depth))) : 0
+    const normalized = Number.isFinite(depth) ? Math.max(0, Math.min(MAX_FILE_PRELOAD_DEPTH, Math.round(depth))) : 0
     if (normalized === this.preloadDepth) return
     this.preloadDepth = normalized
     this.schedulePreload()
