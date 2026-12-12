@@ -483,9 +483,21 @@ export struct ReaderPagedViewport {
     if (this.snapshot.frames.length !== 1) return false
     const frame = this.snapshot.frames[0]
     if (readerPagedFrameAspectRatio(frame, this.snapshot.policy) <= 0) return true
-    return this.snapshot.policy.layout === 'single' && !this.snapshot.policy.splitWidePages &&
+    return this.joinedRatio === undefined && this.snapshot.policy.layout === 'single' && !this.snapshot.policy.splitWidePages &&
       !this.snapshot.policy.rotateWidePages && frame.asset.kind === 'original' &&
       frame.part.fragment === 'whole' && !frame.crop.applied() && this.entryTransition?.pending() !== true
+  }
+
+  @Computed
+  private get joinedRatio(): number | undefined {
+    if (this.equalSlots() || this.snapshot.frames.length === 0 ||
+      (this.snapshot.frames.length === 1 && this.snapshot.policy.layout !== 'spread' && !this.snapshot.policy.automaticPaging) ||
+      this.entryTransition?.pending() === true ||
+      this.snapshot.frames.some((frame: ReaderPagedFrame) => readerPagedFrameAspectRatio(frame, this.snapshot.policy) <= 0 ||
+        frame.asset.kind !== 'original' || frame.part.fragment !== 'whole' || frame.crop.applied() || rotatedFrame(frame, this.snapshot.policy))) {
+      return undefined
+    }
+    return this.totalRatio()
   }
 
   private entryRatiosReady(): boolean {
@@ -494,52 +506,57 @@ export struct ReaderPagedViewport {
 
   build() {
     Stack() {
-      Row({ space: this.effectivePageGap() }) {
-        ForEach(this.snapshot.frames, (frame: ReaderPagedFrame) => {
-          // Resolve the current frame by key on same-key updates. Each child
-          // consumes only its own asset, even while the other side is decoding.
-          ReaderPagedCell({
-            imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
-            hdrMayStart: this.active,
-            frame: this.snapshot.frames.find((item: ReaderPagedFrame): boolean =>
-              item.slotId === frame.slotId && item.part.fragment === frame.part.fragment) ?? frame,
-            policy: this.snapshot.policy,
-            pagedDecode: !this.fitPagedImageDecode ? 'default' :
-              this.selected && (this.zoomState.zoomed() || this.pinching) ? 'original' : 'fit',
-            compact: this.snapshot.frames.length > 1,
-            selectionId: this.selected ? this.snapshot.selectionId : 0,
-            navigationRevision: this.selected ? this.snapshot.navigationRevision : 0,
-            topologyRevision: this.snapshot.topologyRevision,
-            ready: this.snapshot.phase === 'ready', slotId: frame.slotId,
-            showsLoading: this.selected || this.viewportOnScreen,
-            entryTransition: this.entryTransition,
-            entryMeasurement: this.entryMeasurement,
-            entryGeometryReady: this.entryViewportLaidOut && this.entryRatiosReady(),
-            renderedFragment: frame.part.fragment,
-            // Zero leaves the fitted width to the cell's current reactive frame, not this stable-key closure.
-            frameWidth: this.fitWholePageInViewport() ? this.viewportWidth :
-              this.equalSlots() ? this.equalSlotWidth() : 0,
-            frameHeight: this.fitWholePageInViewport() || this.equalSlots() ? this.viewportHeight : this.frameHeight(),
-            fitViewport: this.fitWholePageInViewport() || (this.equalSlots() &&
-              readerPagedFrameAspectRatio(frame, this.snapshot.policy) <= 0),
-            active: this.selected && this.active && !this.zoomAnimating && this.zoomState.scale === 1,
-            onDecodedOriginal: this.onDecodedOriginal,
-            onPresented: this.onPresented, onVisible: this.onVisible, onFailed: this.onFailed,
-            onInvalidDecodedMetrics: (slotId: number, requestId: number, assetRequestId: number): void => {
-              if (this.selected && this.active && this.entryTransition !== null) {
-                ReaderEntryGeometryGate.invalidDecoded(this.entryTransition, this.snapshot, slotId, requestId, assetRequestId)
-              }
-            },
-            onRetry: this.onRetry, onNoticeAction: this.onNoticeAction,
-          })
-        }, (frame: ReaderPagedFrame): string => readerElementKey(`${frame.slotId}:${frame.part.fragment}`))
+      ReaderOriginalBounds({ ratio: this.joinedRatio }) {
+        Row({ space: this.effectivePageGap() }) {
+          ForEach(this.snapshot.frames, (frame: ReaderPagedFrame) => {
+            // Resolve the current frame by key on same-key updates. Each child
+            // consumes only its own asset, even while the other side is decoding.
+            ReaderPagedCell({
+              imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
+              hdrMayStart: this.active,
+              frame: this.snapshot.frames.find((item: ReaderPagedFrame): boolean =>
+                item.slotId === frame.slotId && item.part.fragment === frame.part.fragment) ?? frame,
+              policy: this.snapshot.policy,
+              pagedDecode: !this.fitPagedImageDecode ? 'default' :
+                this.selected && (this.zoomState.zoomed() || this.pinching) ? 'original' : 'fit',
+              compact: this.snapshot.frames.length > 1, joinedRatio: this.joinedRatio,
+              selectionId: this.selected ? this.snapshot.selectionId : 0,
+              navigationRevision: this.selected ? this.snapshot.navigationRevision : 0,
+              topologyRevision: this.snapshot.topologyRevision,
+              ready: this.snapshot.phase === 'ready', slotId: frame.slotId,
+              showsLoading: this.selected || this.viewportOnScreen,
+              entryTransition: this.entryTransition,
+              entryMeasurement: this.entryMeasurement,
+              entryGeometryReady: this.entryViewportLaidOut && this.entryRatiosReady(),
+              renderedFragment: frame.part.fragment,
+              // Zero leaves the fitted width to the cell's current reactive frame, not this stable-key closure.
+              frameWidth: this.fitWholePageInViewport() ? this.viewportWidth :
+                this.equalSlots() ? this.equalSlotWidth() : 0,
+              frameHeight: this.fitWholePageInViewport() || this.equalSlots() ? this.viewportHeight : this.frameHeight(),
+              fitViewport: this.fitWholePageInViewport() || (this.equalSlots() &&
+                readerPagedFrameAspectRatio(frame, this.snapshot.policy) <= 0),
+              active: this.selected && this.active && !this.zoomAnimating && this.zoomState.scale === 1,
+              onDecodedOriginal: this.onDecodedOriginal,
+              onPresented: this.onPresented, onVisible: this.onVisible, onFailed: this.onFailed,
+              onInvalidDecodedMetrics: (slotId: number, requestId: number, assetRequestId: number): void => {
+                if (this.selected && this.active && this.entryTransition !== null) {
+                  ReaderEntryGeometryGate.invalidDecoded(this.entryTransition, this.snapshot, slotId, requestId, assetRequestId)
+                }
+              },
+              onRetry: this.onRetry, onNoticeAction: this.onNoticeAction,
+            })
+          }, (frame: ReaderPagedFrame): string => readerElementKey(`${frame.slotId}:${frame.part.fragment}`))
+        }
+        .direction(Direction.Ltr)
+        // Bind the ratio on the measured node too. Late page metadata must
+        // invalidate layout even if the window itself has not changed.
+        .aspectRatio(this.joinedRatio)
+        .width(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportWidth : this.frameHeight() * this.totalRatio())
+        .height(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportHeight : this.frameHeight())
+        .scale({ x: this.zoomState.scale, y: this.zoomState.scale })
+        .translate({ x: this.zoomState.x, y: this.zoomState.y })
+        .id(this.selected ? 'rkit-paged-content' : `rkit-cached-content-${this.snapshot.displayIndex}`)
       }
-      .direction(Direction.Ltr)
-      .width(this.fitWholePageInViewport() || this.equalSlots() ? this.viewportWidth : this.frameHeight() * this.totalRatio())
-      .height(this.fitWholePageInViewport() || this.equalSlots() ? this.viewportHeight : this.frameHeight())
-      .scale({ x: this.zoomState.scale, y: this.zoomState.scale })
-      .translate({ x: this.zoomState.x, y: this.zoomState.y })
-      .id(this.selected ? 'rkit-paged-content' : `rkit-cached-content-${this.snapshot.displayIndex}`)
       if (this.snapshot.phase === 'catalog' && this.snapshot.frames.length === 0) {
         ReaderLoadingStage({ label: $r('app.string.rkit_loading_resolving'), loadingInk: this.loadingInk })
       }
@@ -620,6 +637,7 @@ struct ReaderPagedCell {
   @Require @Param frameWidth: number
   @Require @Param frameHeight: number
   @Param fitViewport: boolean = false
+  @Param joinedRatio: number | undefined = undefined
   @Require @Param active: boolean
   @Local private retainedFrameValue: ReaderPagedFrame | null = null
   @Local private decodedOriginalIdentity: string = ''
@@ -773,6 +791,7 @@ struct ReaderPagedCell {
           pagedDecode: this.pagedDecode, fitDecodeToContent: this.policy.layout === 'single',
           hdrWaitForSelection: true, hdrMayStart: this.hdrMayStart,
           frame: this.presentedFrame(), selectionId: this.selectionId,
+          pagedPaperIdentity: this.imageEffects.paperTexture !== undefined ? this.decodedOriginalIdentity : '',
           topologyRevision: this.topologyRevision, navigationRevision: this.navigationRevision,
           entryTransition: this.retainedFrameValue === null ? this.entryTransition : null,
           entryMeasurement: this.entryMeasurement,
@@ -782,7 +801,7 @@ struct ReaderPagedCell {
           entryLayoutHeight: this.entryGeometryReady ? this.imageHeight : 0,
           allocatedWidth: this.imageWidth,
           allocatedHeight: this.imageHeight,
-          geometryAllocationRequired: true,
+          geometryAllocationRequired: true, nativeFit: this.fitViewport && !this.compact, fittedCell: this.joinedRatio !== undefined,
           slotId: this.slotId, assetRequestId: this.presentedFrame().asset.assetRequestId,
           renderedFragment: this.renderedFragment,
           rotateClockwise: this.rotateClockwise(),
@@ -804,8 +823,8 @@ struct ReaderPagedCell {
           },
         })
           .opacity(this.imagePresentation().pixels ? 1 : 0)
-          .width(this.imageWidth)
-          .height(this.imageHeight)
+          .width(this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageWidth)
+          .height(this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageHeight)
           .zIndex(this.retainedFrameValue !== null &&
             (this.imageEffects.hdrBrightness || this.frame.asset.phase === 'decoding') ? 1 : 0)
         if (this.retainedFrameValue !== null) {
@@ -823,7 +842,7 @@ struct ReaderPagedCell {
             entryLayoutHeight: this.entryGeometryReady ? this.imageHeight : 0,
             allocatedWidth: this.imageWidth,
             allocatedHeight: this.imageHeight,
-            geometryAllocationRequired: true,
+            geometryAllocationRequired: true, nativeFit: this.fitViewport && !this.compact, fittedCell: this.joinedRatio !== undefined,
             slotId: this.slotId, assetRequestId: this.frame.asset.assetRequestId,
             renderedFragment: this.renderedFragment,
             rotateClockwise: this.rotateClockwise(),
@@ -831,9 +850,13 @@ struct ReaderPagedCell {
             onDecodedOriginal: (identity: string): void => { this.originalDecoded(identity) },
             onPresented: this.onPresented, onVisible: this.onVisible, onFailed: this.onFailed,
             onInvalidDecodedMetrics: this.onInvalidDecodedMetrics,
-          }).opacity(this.imagePresentation().pixels ? 1 : 0)
-            .width(this.imageWidth)
-            .height(this.imageHeight)
+          })
+            // A newly decoded candidate already has the destination bounds.
+            // Keep it behind the original's letterbox until presentation.
+            .opacity(this.imagePresentation().pixels && (this.frame.asset.phase === 'displayed' ||
+              this.frame.asset.retainedUri !== this.frame.asset.uri) ? 1 : 0)
+            .width(this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageWidth)
+            .height(this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageHeight)
             .zIndex(!this.imageEffects.hdrBrightness && this.frame.asset.phase === 'displayed' ? 1 : 0)
         }
       }
@@ -844,8 +867,8 @@ struct ReaderPagedCell {
           frame: this.frame, entryTransition: this.entryTransition }).zIndex(2)
       }
     }
-    .width(this.cellWidth())
-    .height(this.frameHeight).clip(true)
+    .width(this.joinedRatio !== undefined ? `${100 * this.imageRatio / this.joinedRatio}%` : this.fitViewport && !this.compact ? '100%' : this.cellWidth())
+    .height(this.joinedRatio !== undefined || (this.fitViewport && !this.compact) ? '100%' : this.frameHeight).clip(this.joinedRatio === undefined)
     .id(`rkit-part-${this.frame.part.sourceIndex}-${this.frame.part.fragment}`)
   }
 }
@@ -885,8 +908,33 @@ class ReaderImageDecodeModifier extends ReaderImageColorModifier {
   }
 }
 
+// Constrain the page in the parent's own measure pass. A width-only
+// aspectRatio overflows short windows, while a size callback is a frame late.
+@ComponentV2
+struct ReaderOriginalBounds {
+  @Param ratio: number | undefined = undefined
+  @BuilderParam content: () => void
+
+  onMeasureSize(_self: GeometryInfo, children: Measurable[], constraints: ConstraintSizeOptions): SizeResult {
+    if (this.ratio === undefined) return children[0].measure(constraints)
+    const height = Math.min(Number(constraints.maxHeight), Number(constraints.maxWidth) / this.ratio)
+    const width = height * this.ratio
+    return children[0].measure({ minWidth: width, maxWidth: width, minHeight: height, maxHeight: height })
+  }
+
+  onPlaceChildren(_self: GeometryInfo, children: Layoutable[], _constraints: ConstraintSizeOptions): void {
+    children[0].layout({ x: 0, y: 0 })
+  }
+
+  build() { this.content() }
+}
+
 @ComponentV2
 export struct ReaderPagedImage {
+  // The paged cell retains its candidate's exact decode receipt after the
+  // handoff. A stable Image reusing the same enhanced URI need not complete
+  // again. This receipt authorizes paper only, never presentation or progress.
+  @Param pagedPaperIdentity: string = ''
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param pagedDecode: ReaderPagedDecode = 'default'
@@ -917,6 +965,20 @@ export struct ReaderPagedImage {
   @Param allocatedWidth: number = 0
   @Param allocatedHeight: number = 0
   @Param geometryAllocationRequired: boolean = false
+  @Param nativeFit: boolean = false
+  @Param fittedCell: boolean = false
+
+  @Computed
+  private get nativeRatio(): number | undefined {
+    if (!this.nativeFit || this.rotateClockwise || this.frame.part.fragment !== 'whole' ||
+      this.frame.crop.applied()) return undefined
+    const width = this.frame.asset.pixelSize?.width ?? this.frame.asset.page?.width ?? 0
+    const height = this.frame.asset.pixelSize?.height ?? this.frame.asset.page?.height ?? 0
+    return width > 0 && height > 0 ? width / height : undefined
+  }
+  @Computed
+  private get fillsOriginalBounds(): boolean { return this.fittedCell || this.nativeRatio !== undefined }
+
   // Loading feedback follows the actual native decode; stable presentation
   // remains a separate, post-frame receipt for entry and return ownership.
   @Event onDecodedOriginal: (identity: string) => void = () => {}
@@ -1357,6 +1419,7 @@ export struct ReaderPagedImage {
 
   /** Revalidate layout on the same decoded native Image; resizing is not a new load. */
   private schedulePresentation(): void {
+
     if (!this.entryMounted || !this.decoded || this.decodedRequestId !== this.assetRequestId ||
       this.decodedDrawableIdentity !== this.drawableIdentity() ||
       (this.frame.asset.kind === 'original' && !this.originalGeometryReady())) return
@@ -1586,7 +1649,8 @@ export struct ReaderPagedImage {
   private get drawsPaperTexture(): boolean {
     return this.imageEffects.paperTexture !== undefined && this.imageEffects.paperTextureOpacity > 0 &&
       this.frame.asset.kind === 'original' && this.frame.asset.phase === 'displayed' &&
-      this.decodedDrawableIdentity === this.drawableIdentity() &&
+      (this.decodedDrawableIdentity === this.drawableIdentity() ||
+        this.pagedPaperIdentity === this.drawableIdentity()) &&
       (!(this.quarantineOriginal || this.guardUndecodedOriginal) ||
         this.stableDrawableIdentity === this.originalGeometryIdentity()) &&
       this.paperTextureSize.width > 0 && this.paperTextureSize.height > 0
@@ -1627,74 +1691,80 @@ export struct ReaderPagedImage {
         } else if (this.originalMountReady() && this.frame.asset.uri.length > 0 &&
           this.frame.asset.kind === 'original') {
           // Full-page and cropped geometry share one native Image owner.
-          Stack({ alignContent: Alignment.TopStart }) {
-            Image(this.originalImageSource())
-              .opacity(((this.quarantineOriginal || this.guardUndecodedOriginal) &&
-                this.stableDrawableIdentity !== this.originalGeometryIdentity()) ||
-                (this.hdrVisible && this.hdrOpaquePageKey === this.hdrContentKey()) ? 0 : 1)
-              .width(this.renderWidth() / this.cropRegion.width)
-              .height(this.renderHeight() / this.cropRegion.height)
-              .id(this.entryLeafId())
-              .interpolation(this.imageInterpolation)
-              .attributeModifier(this.drawableModifier)
-              .onSizeChange((_old: SizeOptions, _size: SizeOptions): void => this.markEntryLeafLaidOut())
-              .onAreaChange(this.entryTransition?.pending() === true
-                ? (): void => this.publishEntryTarget() : undefined)
-              .objectFit(this.frame.part.fragment !== 'whole' || this.frame.crop.applied() ? ImageFit.Fill : ImageFit.Contain)
-              .position({
-                x: -this.renderWidth() * this.cropRegion.x / this.cropRegion.width,
-                y: -this.renderHeight() * this.cropRegion.y / this.cropRegion.height,
-              })
-              .onComplete((event): void => {
-                if (event?.loadingStatus === 1) this.originalImageCompleted(event.width, event.height)
-              })
-              .onError((): void => { this.originalImageFailed() })
-            if (this.hdrVisible && this.frame.asset.phase === 'displayed' &&
-              (!(this.quarantineOriginal || this.guardUndecodedOriginal) ||
-                this.stableDrawableIdentity === this.originalGeometryIdentity())) {
-              ReaderHdrImage({
-                uri: this.frame.asset.uri, identity: this.drawableIdentity(), logicalPageKey: this.hdrContentKey(),
-                preserveSourceResolution: this.pagedDecode === 'original' || this.hdrPreserveSourceResolution,
-                continuousPreviewScale: this.decodeModifier.continuousPreviewScale,
-                imageFit: this.frame.part.fragment !== 'whole' || this.frame.crop.applied() ? ImageFit.Fill : ImageFit.Contain,
-                imageInterpolation: this.imageInterpolation,
-                paperColorFilter: this.drawsPaperTexture ? this.imageEffects.paperColorFilter : undefined,
-                onReady: (identity: string): void => {
-                  if (identity === this.hdrContentKey()) this.hdrReadyPageKey = identity
-                },
-                onOpaque: (identity: string): void => {
-                  if (identity === this.hdrContentKey()) this.hdrOpaquePageKey = identity
-                },
-                onClear: (identity: string): void => {
-                  if (this.hdrReadyPageKey === identity) this.hdrReadyPageKey = ''
-                  if (this.hdrOpaquePageKey === identity) this.hdrOpaquePageKey = ''
-                },
-              })
-                .width(this.renderWidth() / this.cropRegion.width)
-                .height(this.renderHeight() / this.cropRegion.height)
+          ReaderOriginalBounds({ ratio: this.nativeRatio }) {
+            Stack({ alignContent: Alignment.TopStart }) {
+              Image(this.originalImageSource())
+                .opacity(((this.quarantineOriginal || this.guardUndecodedOriginal) &&
+                  this.stableDrawableIdentity !== this.originalGeometryIdentity()) ||
+                  (this.hdrVisible && this.hdrOpaquePageKey === this.hdrContentKey()) ? 0 : 1)
+                .width(this.fillsOriginalBounds ? '100%' : this.renderWidth() / this.cropRegion.width)
+                .height(this.fillsOriginalBounds ? '100%' : this.renderHeight() / this.cropRegion.height)
+                .id(this.entryLeafId())
+                .interpolation(this.imageInterpolation)
+                .attributeModifier(this.drawableModifier)
+                .onSizeChange((_old: SizeOptions, _size: SizeOptions): void => this.markEntryLeafLaidOut())
+                .onAreaChange(this.entryTransition?.pending() === true
+                  ? (): void => this.publishEntryTarget() : undefined)
+                .objectFit(this.frame.part.fragment !== 'whole' || this.frame.crop.applied() ? ImageFit.Fill : ImageFit.Contain)
                 .position({
                   x: -this.renderWidth() * this.cropRegion.x / this.cropRegion.width,
                   y: -this.renderHeight() * this.cropRegion.y / this.cropRegion.height,
                 })
-                .hitTestBehavior(HitTestMode.None)
-            }
-            // The native image filter tints the white of the page while retaining
-            // black ink. The black alpha mask adds fibers without lifting blacks.
-            if (this.drawsPaperTexture && this.imageEffects.paperTexture !== undefined) {
-              Column() {}
-                .width(this.paperTextureSize.width).height(this.paperTextureSize.height)
-                .position({
-                  x: (this.renderWidth() - this.paperTextureSize.width) / 2,
-                  y: (this.renderHeight() - this.paperTextureSize.height) / 2,
+                .onComplete((event): void => {
+                  if (event?.loadingStatus === 1) this.originalImageCompleted(event.width, event.height)
                 })
-                .backgroundImage(this.imageEffects.paperTexture, ImageRepeat.XY)
-                .backgroundImageSize({ width: PAPER_TEXTURE_TILE_SIZE, height: PAPER_TEXTURE_TILE_SIZE })
-                .opacity(this.imageEffects.paperTextureOpacity)
-                .hitTestBehavior(HitTestMode.None)
+                .onError((): void => { this.originalImageFailed() })
+              if (this.hdrVisible && this.frame.asset.phase === 'displayed' &&
+                (!(this.quarantineOriginal || this.guardUndecodedOriginal) ||
+                  this.stableDrawableIdentity === this.originalGeometryIdentity())) {
+                ReaderHdrImage({
+                  uri: this.frame.asset.uri, identity: this.drawableIdentity(), logicalPageKey: this.hdrContentKey(),
+                  preserveSourceResolution: this.pagedDecode === 'original' || this.hdrPreserveSourceResolution,
+                  continuousPreviewScale: this.decodeModifier.continuousPreviewScale,
+                  imageFit: this.frame.part.fragment !== 'whole' || this.frame.crop.applied() ? ImageFit.Fill : ImageFit.Contain,
+                  imageInterpolation: this.imageInterpolation,
+                  paperColorFilter: this.drawsPaperTexture ? this.imageEffects.paperColorFilter : undefined,
+                  onReady: (identity: string): void => {
+                    if (identity === this.hdrContentKey()) this.hdrReadyPageKey = identity
+                  },
+                  onOpaque: (identity: string): void => {
+                    if (identity === this.hdrContentKey()) this.hdrOpaquePageKey = identity
+                  },
+                  onClear: (identity: string): void => {
+                    if (this.hdrReadyPageKey === identity) this.hdrReadyPageKey = ''
+                    if (this.hdrOpaquePageKey === identity) this.hdrOpaquePageKey = ''
+                  },
+                })
+                  .width(this.fillsOriginalBounds ? '100%' : this.renderWidth() / this.cropRegion.width)
+                  .height(this.fillsOriginalBounds ? '100%' : this.renderHeight() / this.cropRegion.height)
+                  .position({
+                    x: -this.renderWidth() * this.cropRegion.x / this.cropRegion.width,
+                    y: -this.renderHeight() * this.cropRegion.y / this.cropRegion.height,
+                  })
+                  .hitTestBehavior(HitTestMode.None)
+              }
+              // The native image filter tints the white of the page while retaining
+              // black ink. The black alpha mask adds fibers without lifting blacks.
+              if (this.drawsPaperTexture && this.imageEffects.paperTexture !== undefined) {
+                Column() {}
+                  .width(this.fillsOriginalBounds ? '100%' : this.paperTextureSize.width)
+                  .height(this.fillsOriginalBounds ? '100%' : this.paperTextureSize.height)
+                  .position({
+                    x: this.fillsOriginalBounds ? 0 : (this.renderWidth() - this.paperTextureSize.width) / 2,
+                    y: this.fillsOriginalBounds ? 0 : (this.renderHeight() - this.paperTextureSize.height) / 2,
+                  })
+                  .backgroundImage(this.imageEffects.paperTexture, ImageRepeat.XY)
+                  .backgroundImageSize({ width: PAPER_TEXTURE_TILE_SIZE, height: PAPER_TEXTURE_TILE_SIZE })
+                  .opacity(this.imageEffects.paperTextureOpacity)
+                  .hitTestBehavior(HitTestMode.None)
+              }
             }
+            .width(this.fillsOriginalBounds ? '100%' : this.renderWidth())
+            .height(this.fillsOriginalBounds ? '100%' : this.renderHeight())
+            .aspectRatio(this.nativeRatio)
+            .clip(!this.fittedCell)
+            .rotate({ angle: this.rotateClockwise ? 90 : 0 })
           }
-          .width(this.renderWidth()).height(this.renderHeight()).clip(true)
-          .rotate({ angle: this.rotateClockwise ? 90 : 0 })
         } else if (this.frame.asset.uri.length > 0 &&
           (this.frame.asset.kind !== 'original' || this.originalMountReady())) {
           Image(this.frame.asset.uri)
