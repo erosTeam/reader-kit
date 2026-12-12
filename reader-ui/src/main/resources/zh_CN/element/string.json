@@ -47,7 +47,7 @@
     },
     {
       "name": "rkit_image_retry_hint",
-      "value": "请重试，重新获取这张图片。"
+      "value": "请重试，重新获取这张图片"
     },
     {
       "name": "rkit_lab_title",

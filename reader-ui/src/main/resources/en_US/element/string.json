@@ -28,10 +28,10 @@
     { "name": "rkit_info_translated", "value": "Translated image" },
     { "name": "rkit_info_original_available", "value": "Original: available" },
     { "name": "rkit_info_original_unavailable", "value": "Original: unavailable" },
-    { "name": "rkit_info_failed", "value": "Unable to read image information. Please retry." },
+    { "name": "rkit_info_failed", "value": "Unable to read image information. Please retry" },
     { "name": "rkit_ok", "value": "OK" },
     { "name": "rkit_share_image", "value": "Share current image" },
-    { "name": "rkit_share_failed", "value": "Could not share. Please try again." },
+    { "name": "rkit_share_failed", "value": "Could not share. Please try again" },
     { "name": "rkit_thumbnail_unavailable", "value": "No preview" },
     { "name": "rkit_close", "value": "Back" },
     { "name": "rkit_runtime_settings", "value": "Reading mode (this session)" },
@@ -47,7 +47,7 @@
     },
     {
       "name": "rkit_image_retry_hint",
-      "value": "Retry to reload this image."
+      "value": "Retry to reload this image"
     },
     {
       "name": "rkit_lab_title",

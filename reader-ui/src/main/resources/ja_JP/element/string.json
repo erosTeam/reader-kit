@@ -31,7 +31,7 @@
     { "name": "rkit_info_failed", "value": "画像情報を取得できません。再試行してください" },
     { "name": "rkit_ok", "value": "OK" },
     { "name": "rkit_share_image", "value": "現在の画像を共有" },
-    { "name": "rkit_share_failed", "value": "共有できませんでした。もう一度お試しください。" },
+    { "name": "rkit_share_failed", "value": "共有できませんでした。もう一度お試しください" },
     { "name": "rkit_thumbnail_unavailable", "value": "プレビューなし" },
     { "name": "rkit_close", "value": "戻る" },
     { "name": "rkit_runtime_settings", "value": "閲覧モード（今回のみ）" },
@@ -47,7 +47,7 @@
     },
     {
       "name": "rkit_image_retry_hint",
-      "value": "再試行して画像を読み込み直します。"
+      "value": "再試行して画像を読み込み直します"
     },
     {
       "name": "rkit_lab_title",
