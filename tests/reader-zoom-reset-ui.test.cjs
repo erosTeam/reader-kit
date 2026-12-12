@@ -132,3 +132,47 @@ test('reset state and command remain inside reader-kit viewport composition', ()
   assert.match(continuous, /ReaderContinuousZoomImage\(\{[\s\S]*zoomResetCommand: this\.zoomResetCommand/)
   assert.match(chrome, /\.id\('rkit-reset-zoom'\)[\s\S]*this\.selectResetZoom\(\)/)
 })
+
+test('HD replacements retain off-centre zoom through decode in paged, spread and continuous views', () => {
+  const { ReaderViewportGeometry } = load('ReaderViewportTransform')
+  const View = subject('ReaderPagedViewport', 'ReaderPagedViewport',
+    ['identity', 'onContentChanged', 'gesturesEnabled'], { ReaderViewportTransform })
+  const Image = subject('ReaderContinuousZoomImage', 'ReaderContinuousZoomImage',
+    ['onContentChanged'], { ReaderViewportTransform, readerRetainedFrame: () => null })
+  const zoom = new ReaderViewportTransform(2.5, 67, -105)
+  const frame = { slotId: 7, part: { fragment: 'whole' }, asset: { assetRequestId: 2, phase: 'displayed' } }
+  const image = Object.assign(new Image(), { frame, navigation: 1, rotateClockwise: false,
+    tapIdentity: '', identity: '', active: true, interactionAllowed: true,
+    publishLock() {}, publishZoomed() {}, cancelMotion() {}, onLock() {} })
+  image.onContentChanged()
+  image.imageTransform = zoom
+  const views = ['single', 'spread'].map(layout => {
+    const frames = layout === 'single' ? [frame] : [{ ...frame, slotId: 6, asset: { ...frame.asset } }, frame]
+    const view = Object.assign(new View(), { selected: true, active: true, tapNavigationKey: () => '',
+      tapArbiter: { cancel() {} }, effectivePageGap: () => 0, cancelGesture() {}, scheduleSelectedVisible() {},
+      setZoomState(value) { this.zoomState = value }, geometry: () => new ReaderViewportGeometry(400, 700, 400, 600),
+      snapshot: { frames, phase: 'ready', policy: { layout }, navigationRevision: 1, displayIndex: 0 } })
+    view.onContentChanged()
+    view.zoomState = zoom
+    return view
+  })
+  for (const id of [3, 4]) {
+    for (const phase of ['decoding', 'displayed']) {
+      frame.asset = { assetRequestId: id, zoomOriginRequestId: 2, phase,
+        retainedAssetRequestId: phase === 'decoding' ? id - 1 : 0 }
+      image.onContentChanged()
+      assert.deepEqual(image.imageTransform, zoom)
+      for (const view of views) {
+        view.onContentChanged()
+        assert.deepEqual(view.zoomState, zoom)
+      }
+    }
+  }
+  frame.asset = { assetRequestId: 5, phase: 'displayed' }
+  image.onContentChanged()
+  assert.equal(image.imageTransform.scale, 1)
+  for (const view of views) {
+    view.onContentChanged()
+    assert.equal(view.zoomState.scale, 1)
+  }
+})

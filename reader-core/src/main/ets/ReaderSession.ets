@@ -263,6 +263,8 @@ export class ReaderSnapshot {
   loadProgressTotal: number = 0
   /** Identity of uri/page, retained while a different unit is only being prepared. */
   assetRequestId: number = 0
+  /** Only the viewport follows a same-page enhancement swap. Decode receipts still use assetRequestId. */
+  zoomOriginRequestId?: number
   informationAvailable: boolean = false
   notice: ReaderAssetNotice | null = null
   error: string = ''
@@ -313,6 +315,7 @@ export class ReaderSnapshot {
     value.loadProgressLoaded = this.loadProgressLoaded
     value.loadProgressTotal = this.loadProgressTotal
     value.assetRequestId = this.assetRequestId
+    value.zoomOriginRequestId = this.zoomOriginRequestId
     value.informationAvailable = this.informationAvailable
     value.notice = this.notice === null ? null : this.notice.copy()
     value.error = this.error
@@ -402,6 +405,11 @@ export class ReaderSession {
     // epoch fence, while crop and image-information reads remain eligible for
     // the fallback that stayed on screen.
     this.state.requestId = this.epoch
+    if (target.variant === 'enhanced') {
+      this.state.zoomOriginRequestId = this.state.zoomOriginRequestId ?? this.state.assetRequestId
+    } else {
+      this.state.zoomOriginRequestId = undefined
+    }
     this.state.assetRequestId = this.epoch
     this.originalPlan = null
     this.emit()
@@ -579,6 +587,7 @@ export class ReaderSession {
       this.state.retainedUri = ''
       this.state.retainedAssetRequestId = 0
       this.state.assetRequestId = 0
+      this.state.zoomOriginRequestId = undefined
       this.releaseRetiredAsset()
       this.releaseAsset()
       this.emit()
@@ -646,6 +655,11 @@ export class ReaderSession {
           this.state.retainedAssetRequestId = this.state.assetRequestId
         }
       }
+      const previous = this.state.variant
+      const comparing = samePage && !forceReload && asset.notice === null &&
+        (variant === 'enhanced' || previous === 'enhanced') && variant !== 'translated' && previous !== 'translated'
+      this.state.zoomOriginRequestId = comparing
+        ? this.state.zoomOriginRequestId ?? this.state.assetRequestId : undefined
       this.asset = asset
       this.state.sourceIndex = index
       this.state.kind = kind
@@ -788,6 +802,7 @@ export class ReaderSession {
     this.state.retainedUri = ''
     this.state.retainedAssetRequestId = 0
     this.state.assetRequestId = 0
+    this.state.zoomOriginRequestId = undefined
     this.emit()
     this.listener = null
   }

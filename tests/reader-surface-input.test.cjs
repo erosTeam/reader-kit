@@ -586,3 +586,23 @@ test('existing entry phase gate releases crop once on finish, with native animat
     assert.equal(events.filter(e => e[0] === 'crop').length, 1)
   }
 })
+
+test('stationary zoom releases enhancement work but keeps automatic paging locked', () => {
+  const surface = new ReaderSurface()
+  const events = []
+  let pagingBusy
+  Object.assign(surface, { active: true, closing: false, chromeDisposed: false,
+    state: { topologyRevision: 1, navigationRevision: 2 }, inputLocked: true,
+    session: { setAutomaticPagingBusy(busy) { pagingBusy = busy } },
+    activitySink: { interactionBusyChanged: busy => events.push(busy) } })
+  surface.reportInteractionBusy()
+  surface.reportZoomed(true, 1, 2)
+  assert.deepEqual(events, [true, false])
+  assert.equal(pagingBusy, true)
+  surface.touching = true
+  surface.reportInteractionBusy()
+  surface.touching = false
+  surface.reportInteractionBusy()
+  assert.deepEqual(events, [true, false, true, false])
+  assert.equal(pagingBusy, true)
+})

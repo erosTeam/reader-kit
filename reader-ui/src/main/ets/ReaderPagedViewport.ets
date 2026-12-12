@@ -182,7 +182,7 @@ export struct ReaderPagedViewport {
     return `${this.snapshot.navigationRevision}:${this.snapshot.kind}:${this.snapshot.policy.layout}:${this.snapshot.policy.direction}:` +
       `${this.snapshot.policy.rotateWidePages}:${this.effectivePageGap()}:` +
       this.snapshot.frames.map((frame: ReaderPagedFrame) =>
-        `${frame.slotId}:${frame.asset.assetRequestId}:${frame.part.fragment}`).join('|')
+        `${frame.slotId}:${frame.asset.zoomOriginRequestId ?? frame.asset.assetRequestId}:${frame.part.fragment}`).join('|')
   }
 
   @Monitor('snapshot', 'active', 'selected', 'pageGap')

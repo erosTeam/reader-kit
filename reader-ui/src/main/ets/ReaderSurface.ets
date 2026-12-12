@@ -217,7 +217,9 @@ export struct ReaderSurface {
   private reportZoomed(zoomed: boolean, topology: number, navigation: number): void {
     if (!this.active || this.closing || this.chromeDisposed || topology !== this.state.topologyRevision ||
       navigation !== this.state.navigationRevision) return
+    if (this.zoomed === zoomed) return
     this.zoomed = zoomed
+    if (this.inputLocked) this.reportInteractionBusy()
   }
 
   private resetZoom(source: ReaderUnitKey, navigation: number): void {
@@ -310,7 +312,8 @@ export struct ReaderSurface {
 
   private reportInteractionBusy(): void {
     const busy = this.active && !this.closing && !this.chromeDisposed &&
-      (this.touching || this.menuVisible || this.tapZonePreviewVisible || this.inputLocked ||
+      // A settled zoom still blocks paging, but waiting for it to unlock would starve HD processing.
+      (this.touching || this.menuVisible || this.tapZonePreviewVisible || (this.inputLocked && !this.zoomed) ||
         this.entryTransition?.blocksInput() === true)
     this.session.setAutomaticPagingBusy(this.touching || this.inputLocked ||
       this.entryTransition?.blocksInput() === true)

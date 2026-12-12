@@ -470,7 +470,7 @@ struct ReaderContinuousList {
     }
     if (this.lockedKey.length > 0) {
       const frame = this.snapshot.forItem(this.lockedKey).frames[0]
-      if (frame === undefined || frame.asset.phase !== 'displayed' ||
+      if (frame === undefined || !frame.asset.hasDisplayedPixels() ||
         this.lockedIdentity !== this.imageIdentity(this.lockedKey, frame)) {
         this.lockedKey = ''
         this.lockedIdentity = ''
@@ -478,7 +478,7 @@ struct ReaderContinuousList {
     }
     if (this.zoomedKey.length > 0) {
       const frame = this.snapshot.forItem(this.zoomedKey).frames[0]
-      if (frame === undefined || frame.asset.phase !== 'displayed' ||
+      if (frame === undefined || !frame.asset.hasDisplayedPixels() ||
         this.zoomedIdentity !== this.imageIdentity(this.zoomedKey, frame)) {
         this.zoomedKey = ''
         this.zoomedIdentity = ''
@@ -622,7 +622,8 @@ struct ReaderContinuousList {
   }
 
   private imageIdentity(key: string, frame: ReaderPagedFrame): string {
-    return `${this.snapshot.navigationRevision}:${frame.slotId}:${frame.asset.assetRequestId}:` +
+    const origin = frame.asset.zoomOriginRequestId ?? frame.asset.assetRequestId
+    return `${this.snapshot.navigationRevision}:${frame.slotId}:${origin}:` +
       `${this.rotates(this.snapshot.displayKeys.indexOf(key))}`
   }
 

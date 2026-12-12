@@ -46,6 +46,9 @@ components that own their respective transitions.
 
 The host may hide the persistent HD badge independently of the toolbar.
 Both the canvas and toolbar still use the same enhancement and gesture state.
+Switching enhancement on the same page keeps the zoom and pan so readers can
+compare the same detail. The retained image owns that view during decode.
+Navigation, explicit reload and manual reset keep their existing reset behavior.
 
 Temporarily hiding an enhanced image keeps its completed recipe within the
 current resource window. Restoring that recipe does not restart enhancement.

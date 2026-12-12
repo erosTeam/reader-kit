@@ -77,11 +77,13 @@ export struct ReaderContinuousZoomImage {
   @Monitor('frame', 'navigation', 'active', 'interactionAllowed', 'rotateClockwise')
   onContentChanged(): void {
     this.retainedFrameValue = readerRetainedFrame(this.frame, this.retainedFrameValue)
-    const identity = `${this.navigation}:${this.frame.slotId}:${this.frame.asset.assetRequestId}:${this.rotateClockwise}`
+    const asset = this.frame.asset
+    const identity = `${this.navigation}:${this.frame.slotId}:${asset.zoomOriginRequestId ?? asset.assetRequestId}:${this.rotateClockwise}`
     if (!this.active || (this.tapIdentity.length > 0 && this.tapIdentity !== this.tapOwnerIdentity())) {
       this.tapArbiter.cancel()
     }
-    if (identity !== this.identity || this.frame.asset.phase !== 'displayed') {
+    if (identity !== this.identity || (asset.phase !== 'displayed' &&
+      !(asset.phase === 'decoding' && asset.zoomOriginRequestId !== undefined && asset.retainedAssetRequestId > 0))) {
       if (this.identity.length > 0) this.onLock(this.identity, false)
       this.cancelMotion()
       this.identity = identity

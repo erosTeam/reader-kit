@@ -100,6 +100,7 @@ test('temporary enhancement toggles reuse the prepared file and the default asse
     const state = session.snapshot()
     const frame = state.frames[0]
     assert.equal(frame.asset.uri, enabled ? enhanced.asset.uri : original.asset.uri)
+    assert.equal(frame.asset.zoomOriginRequestId, original.asset.assetRequestId)
     assert.equal(frame.asset.needsImagePlaceholder(), false)
     assert.equal(state.isPreparingVariant(0, 'enhanced'), false)
     present(session, frame)

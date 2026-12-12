@@ -227,3 +227,25 @@ test('entry defers crop presentation without disabling preference, detection or 
   assert.equal(f.releases.length, 0)
   f.s.close()
 })
+
+test('same-page HD comparison keeps the viewport across decode but still rejects old receipts', async () => {
+  const f = await fixture()
+  const origin = f.frame().asset.assetRequestId
+  for (const variant of ['enhanced', 'default', 'enhanced', 'default']) {
+    const previous = f.frame()
+    assert.equal(await f.choose(variant), 'changed')
+    await tick()
+    const next = f.frame()
+    assert.equal(next.asset.phase, 'decoding')
+    assert.equal(next.asset.zoomOriginRequestId, origin)
+    assert.equal(next.asset.retainedAssetRequestId, previous.asset.assetRequestId)
+    f.s.reportPresentation(previous.slotId, previous.asset.assetRequestId, true)
+    assert.equal(f.frame().asset.phase, 'decoding')
+    f.decode()
+    assert.equal(f.frame().asset.zoomOriginRequestId, origin)
+  }
+  await f.choose('translated')
+  await tick()
+  assert.equal(f.frame().asset.zoomOriginRequestId, undefined)
+  f.s.close()
+})
