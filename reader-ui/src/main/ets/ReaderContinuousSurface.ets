@@ -441,14 +441,12 @@ struct ReaderContinuousList {
       const targetFrame = this.snapshot.forItem(this.snapshot.displayKeys[this.positionTarget]).frames[0]
       if (targetFrame?.asset.phase === 'failed' || targetFrame?.asset.phase === 'suppressed') this.releasePosition()
     }
-    const crops = this.snapshot.continuousCrops
     const cropModeChanged = this.cropModeEnabled !== this.snapshot.cropEnabled
     this.cropModeEnabled = this.snapshot.cropEnabled
-    if (crops.length > 0 || this.cropRegions.size > 0) {
+    if (this.snapshot.cropEnabled || this.cropRegions.size > 0) {
       let cropChanged = false
       const regions = new Map<string, string>()
-      crops.forEach((crop, index: number): void => {
-        if (!crop.applied()) return
+      this.snapshot.forEachContinuousCrop((crop, index: number): void => {
         const key = this.snapshot.displayKeys[index]
         if (key === undefined) return
         const value = `${crop.left}:${crop.top}:${crop.right}:${crop.bottom}`

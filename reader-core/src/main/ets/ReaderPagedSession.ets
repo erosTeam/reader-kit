@@ -149,7 +149,38 @@ export class ReaderPagedSnapshot {
     this.metadataSource = Array.from(pages.values())
   }
 
-  cropMetadata: ReaderPageCropMetadata[] = []
+  private cropDetails: ReaderPageCropMetadata[] | null = null
+  private cropIndexes: number[] = []
+  private cropBounds: ReaderImageCropBounds[] = []
+  private cropPageCount: number = 0
+
+  /** Only consumers of chapter metadata need this second projection. The
+   * session always replaces the individual crop objects on a new result. */
+  captureCropMetadata(crops: Map<number, ReaderImageCropBounds>, continuousCount: number): void {
+    this.cropDetails = null
+    this.cropIndexes = Array.from(crops.keys())
+    this.cropBounds = Array.from(crops.values())
+    this.cropPageCount = continuousCount
+  }
+
+  get cropMetadata(): ReaderPageCropMetadata[] {
+    if (this.cropDetails === null) {
+      this.cropDetails = this.cropIndexes.map((index: number, i: number): ReaderPageCropMetadata => {
+        const bounds = this.cropBounds[i]
+        return new ReaderPageCropMetadata(index, this.cropPageCount > 0
+          ? bounds.forContinuousPage(index, this.cropPageCount) : bounds)
+      })
+      this.cropBounds = []
+      this.cropIndexes = []
+    }
+    return this.cropDetails
+  }
+
+  set cropMetadata(values: ReaderPageCropMetadata[]) {
+    this.cropDetails = values
+    this.cropBounds = []
+    this.cropIndexes = []
+  }
   /** Native pager projection; displayIndex/count remain chapter-local. */
   pagerIndex: number = 0
   pagerKeys: string[] = []
@@ -180,7 +211,38 @@ export class ReaderPagedSnapshot {
     this.continuousPageRecords = []
   }
 
-  continuousCrops: ReaderImageCropBounds[] = []
+  private cropRecords: Array<ReaderImageCropBounds | null> = []
+  private cropCopies: ReaderImageCropBounds[] | null = null
+
+  // The session replaces projected bounds instead of mutating them. Keep the
+  // public dense, independently editable array lazy, just like continuousPages.
+  captureContinuousCrops(records: Array<ReaderImageCropBounds | null>): void {
+    this.cropRecords = records
+    this.cropCopies = null
+  }
+
+  get continuousCrops(): ReaderImageCropBounds[] {
+    if (this.cropCopies === null) {
+      this.cropCopies = this.cropRecords.map((bounds: ReaderImageCropBounds | null): ReaderImageCropBounds =>
+        bounds?.copy() ?? new ReaderImageCropBounds())
+      this.cropRecords = []
+    }
+    return this.cropCopies
+  }
+
+  set continuousCrops(values: ReaderImageCropBounds[]) {
+    this.cropCopies = values
+    this.cropRecords = []
+  }
+
+  forEachContinuousCrop(visit: (crop: ReaderImageCropBounds, index: number) => void): void {
+    const records = this.cropCopies ?? this.cropRecords
+    for (let index = 0; index < records.length; index++) {
+      const crop = records[index]
+      if (crop !== null && crop.applied()) visit(crop.copy(), index)
+    }
+  }
+
   /** Native-only tail row. Its key becomes the real first page when the catalog arrives. */
   continuousContinuationKey: string = ''
   continuousContinuationFailed: boolean = false
@@ -192,7 +254,8 @@ export class ReaderPagedSnapshot {
     return (this.continuousPageCopies ?? this.continuousPageRecords)[index]?.copy() ?? null
   }
   continuousCrop(index: number): ReaderImageCropBounds {
-    return this.continuousCrops[index]?.copy() ?? new ReaderImageCropBounds()
+    const bounds = this.cropCopies === null ? this.cropRecords[index] : this.cropCopies[index]
+    return bounds?.copy() ?? new ReaderImageCropBounds()
   }
   cropForPage(index: number): ReaderImageCropBounds {
     return this.cropMetadata.find((value: ReaderPageCropMetadata) => value.sourceIndex === index)?.bounds.copy()
@@ -374,6 +437,7 @@ export class ReaderPagedSession {
   private windowUnits: ReaderWindowUnit[] = []
   private continuousRows: ReaderContinuousRow[] = []
   private continuousRecords: Array<ReaderPage | null> = []
+  private continuousInsets: Array<ReaderImageCropBounds | null> = []
   private pagerRows: ReaderPagerRow[] = []
   private pagerKeys: string[] = []
   private pagerOffset: number = 0
@@ -467,6 +531,7 @@ export class ReaderPagedSession {
     if (this.disposed) return
     this.cropPages.clear()
     this.windowUnits.forEach((context: ReaderWindowUnit): void => context.crops.clear())
+    this.continuousInsets.fill(null)
     this.slots.forEach((slot: ReaderPageSlot): void => {
       slot.cropRevision += 1
       slot.cropRequestId = 0
@@ -477,6 +542,19 @@ export class ReaderPagedSession {
       this.slots.forEach((slot: ReaderPageSlot): void => this.requestCrop(slot, slot.session.snapshot()))
     }
     this.emit()
+  }
+
+  private dropCrop(index: number): void {
+    if (!this.cropPages.delete(index) || this.continuousRows.length === 0) return
+    const context = this.windowUnits.find((unit: ReaderWindowUnit): boolean => unit.crops === this.cropPages)
+    if (context !== undefined) this.projectContinuousCrop(context, index, null)
+  }
+
+  private projectContinuousCrop(context: ReaderWindowUnit, index: number, bounds: ReaderImageCropBounds | null): void {
+    const row = context.continuousOffset + index
+    if (context.continuousOffset < 0 || this.continuousRows[row]?.context !== context) return
+    // Seams belong to the original chapter, even when another one is prepended.
+    this.continuousInsets[row] = bounds?.applied() ? bounds.forContinuousPage(index, context.unit.pageCount) : null
   }
 
   private requestCrop(slot: ReaderPageSlot, snapshot: ReaderSnapshot): void {
@@ -494,9 +572,12 @@ export class ReaderPagedSession {
         slot.session.snapshot().assetRequestId !== requestId) return
       slot.crop = crop?.copy() ?? null
       slot.cropSettled = true
-      const crops = this.windowUnits.find((context: ReaderWindowUnit): boolean =>
-        slot.unit?.key.equals(context.unit.key) === true)?.crops ?? this.cropPages
-      crops.set(slot.index, crop?.copy() ?? new ReaderImageCropBounds())
+      const context = this.windowUnits.find((candidate: ReaderWindowUnit): boolean =>
+        slot.unit?.key.equals(candidate.unit.key) === true)
+      const crops = context?.crops ?? this.cropPages
+      const bounds = crop?.copy() ?? new ReaderImageCropBounds()
+      crops.set(slot.index, bounds)
+      if (context !== undefined) this.projectContinuousCrop(context, slot.index, bounds)
       if (this.cropEnabled) this.emit()
     })
   }
@@ -537,7 +618,7 @@ export class ReaderPagedSession {
       const plan = this.assetPlans.get(sourceIndex)
       if (plan?.variant === 'enhanced' || plan?.variant === 'translated') this.assetPlans.delete(sourceIndex)
       if (slot.assetPlan?.variant === 'enhanced' || slot.assetPlan?.variant === 'translated') slot.assetPlan = null
-      this.cropPages.delete(sourceIndex)
+      this.dropCrop(sourceIndex)
       changed = true
     })
     if (!changed) return
@@ -600,7 +681,7 @@ export class ReaderPagedSession {
         return 'unavailable'
       }
       this.assetPlans.set(sourceIndex, plan)
-      this.cropPages.delete(sourceIndex)
+      this.dropCrop(sourceIndex)
       if (this.framesAt(this.state.policy.layout === 'continuous' ? this.continuousSelectedIndex() : this.state.displayIndex).some(
         (candidate: ReaderPagedFrame): boolean => candidate.part.sourceIndex === sourceIndex)) {
         this.state.selectionId += 1
@@ -660,7 +741,7 @@ export class ReaderPagedSession {
       }
       if (plan === null) this.assetPlans.delete(index)
       else this.assetPlans.set(index, plan)
-      this.cropPages.delete(index)
+      this.dropCrop(index)
       this.state.selectionId += 1
       this.reconcile()
       return 'changed'
@@ -761,20 +842,17 @@ export class ReaderPagedSession {
     value.displayKeys = this.displayKeys.slice()
     value.capturePageMetadata(this.pages)
     if (this.cropEnabled && !this.cropPresentationDeferred && this.state.kind === 'original') {
-      this.cropPages.forEach((bounds: ReaderImageCropBounds, index: number) => {
-        value.cropMetadata.push(new ReaderPageCropMetadata(index, this.state.policy.layout === 'continuous'
-          ? bounds.forContinuousPage(index, this.state.unit?.pageCount ?? 0) : bounds))
-      })
+      if (this.cropPages.size > 0) {
+        value.captureCropMetadata(this.cropPages, this.state.policy.layout === 'continuous'
+          ? this.state.unit?.pageCount ?? 0 : 0)
+      }
     }
     value.continuousIndex = this.continuousSelectedIndex()
     value.captureContinuousPageRecords(this.continuousRecords.slice())
-    // New image assets emit snapshots while the List is moving. Uncropped
-    // rows already have zero insets, so the default path needs no crop array.
-    if (this.cropEnabled && !this.cropPresentationDeferred && this.state.kind === 'original') {
-      value.continuousCrops = this.continuousRows.map((row: ReaderContinuousRow): ReaderImageCropBounds =>
-        this.continuousRowCrop(row))
-    }
     if (this.state.policy.layout === 'continuous') {
+      if (this.cropEnabled && !this.cropPresentationDeferred && this.state.kind === 'original') {
+        value.captureContinuousCrops(this.continuousInsets.slice())
+      }
       const continuation = this.continuousContinuation
       if (continuation !== null) {
         value.continuousContinuationKey = readerContinuousRowKey(continuation, 0)
@@ -2291,6 +2369,12 @@ export class ReaderPagedSession {
     })
     this.continuousRows = rows
     this.continuousRecords = records
+    this.continuousInsets = new Array<ReaderImageCropBounds | null>(rows.length).fill(null)
+    this.windowUnits.forEach((context: ReaderWindowUnit): void => {
+      context.crops.forEach((bounds: ReaderImageCropBounds, index: number): void => {
+        this.projectContinuousCrop(context, index, bounds)
+      })
+    })
     this.displayKeys = keys
     this.resourceWindowIndexes = previousResources.map((key: string): number => this.displayKeys.indexOf(key))
       .filter((index: number): boolean => index >= 0)
@@ -2598,6 +2682,7 @@ export class ReaderPagedSession {
     })
     this.windowUnits = []; this.continuousRows = []; this.pagerRows = []; this.continuousProcessingUnits = []
     this.continuousRecords = []
+    this.continuousInsets = []
     this.pagerKeys = []
     this.pagerOffset = 0
     this.resourceWindowIndexes = []
