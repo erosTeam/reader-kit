@@ -108,6 +108,26 @@ export class ReaderEntryGeometryGate {
   }
 }
 
+// Once a drag finishes, make its position part of the layout from which
+// the system animates. A differently sized window uses its own page start.
+class ReaderRestingPan {
+  width: number
+  height: number
+  x: number
+  y: number
+
+  constructor(width: number, height: number, x: number, y: number) {
+    this.width = width
+    this.height = height
+    this.x = x
+    this.y = y
+  }
+
+  matches(width: number, height: number): boolean {
+    return Math.abs(this.width - width) < 0.5 && Math.abs(this.height - height) < 0.5
+  }
+}
+
 /** Selected display-item rendering only; no app navigation, settings or progress owner. */
 @ComponentV2
 export struct ReaderPagedViewport {
@@ -143,6 +163,7 @@ export struct ReaderPagedViewport {
   private measuredViewportHeight: number = 1
   @Local private entryViewportLaidOut: boolean = false
   @Local private viewportOnScreen: boolean = false
+  @Local private restingPan: ReaderRestingPan | undefined = undefined
   @Local private zoomState: ReaderViewportTransform = new ReaderViewportTransform()
   @Local private zoomAnimating: boolean = false
   @Local private recovering: boolean = false
@@ -232,6 +253,7 @@ export struct ReaderPagedViewport {
     if (this.selected && this.imageScaleType > 1 && this.pageScale !== 1) this.entryTransition?.cancel()
     if (identity !== this.transformIdentity || !this.selected || failed) {
       this.cancelGesture()
+      this.restingPan = undefined
       this.transformIdentity = identity
       this.setZoomState(this.imageScaleType > 1 && !failed ? this.pageStart() : new ReaderViewportTransform())
       this.pinchAdjusted = false
@@ -276,6 +298,7 @@ export struct ReaderPagedViewport {
       command.navigationRevision !== this.snapshot.navigationRevision) return
     this.cancelGesture()
     this.pinchAdjusted = false
+    this.restingPan = undefined
     this.zoomState = this.imageScaleType > 1 ? this.pageStart() : new ReaderViewportTransform()
     this.onZoomedChange(false)
     this.logTransform('menu-reset')
@@ -428,6 +451,7 @@ export struct ReaderPagedViewport {
     // Even duration 0 flushes ArkUI layout. Like continuous reading, start
     // an animation only for a real double tap, outside normal page updates.
     this.getUIContext().animateTo({ duration: READER_DOUBLE_TAP_ZOOM_DURATION_MS, curve: Curve.FastOutSlowIn }, (): void => {
+      if (target === 1) this.restingPan = undefined
       this.setZoomState(target === 1 ? this.pageStart() : this.zoomState.zoom(geometry, target, x, y))
     })
     this.animationTimer = setTimeout((): void => {
@@ -461,6 +485,7 @@ export struct ReaderPagedViewport {
   private endPinch(): void {
     if (!this.pinching) return
     this.pinching = false
+    if (!this.zoomState.zoomed()) this.restingPan = undefined
     this.zoomState = this.zoomState.zoomed() ? this.zoomState.settled(this.geometry()) : this.pageStart()
     this.logTransform('pinch')
   }
@@ -484,7 +509,14 @@ export struct ReaderPagedViewport {
   }
 
   private endPan(): void {
-    if (this.panning && !this.ignorePan) this.logTransform('pan')
+    if (this.panning && !this.ignorePan) {
+      if (this.measuredPageRatio !== undefined && this.zoomState.scale === 1) {
+        const start = this.pageStart()
+        this.restingPan = new ReaderRestingPan(this.viewportWidth, this.viewportHeight,
+          this.zoomState.x - start.x, this.zoomState.y - start.y)
+      }
+      this.logTransform('pan')
+    }
     this.panning = false
   }
 
@@ -565,7 +597,8 @@ export struct ReaderPagedViewport {
       return new ReaderViewportTransform(this.pageScale * zoom.scale, zoom.x, zoom.y)
     }
     const start = this.pageStart()
-    return new ReaderViewportTransform(zoom.scale, zoom.x - start.x, zoom.y - start.y)
+    return new ReaderViewportTransform(zoom.scale, zoom.x - start.x - (this.restingPan?.x ?? 0),
+      zoom.y - start.y - (this.restingPan?.y ?? 0))
   }
 
   private entryRatiosReady(): boolean {
@@ -575,7 +608,7 @@ export struct ReaderPagedViewport {
   build() {
     Stack() {
       ReaderOriginalBounds({
-        ratio: this.measuredPageRatio ?? this.joinedRatio,
+        ratio: this.measuredPageRatio ?? this.joinedRatio, restingPan: this.restingPan,
         scaleMode: this.measuredPageRatio === undefined ? 1 : this.imageScaleType,
         start: this.zoomStart, rtl: this.snapshot.policy.direction === 'rtl',
         vertical: this.snapshot.policy.pagingAxis === 'vertical',
@@ -990,6 +1023,7 @@ class ReaderImageDecodeModifier extends ReaderImageColorModifier {
 @ComponentV2
 struct ReaderOriginalBounds {
   @Param ratio: number | undefined = undefined
+  @Param restingPan: ReaderRestingPan | undefined = undefined
   @Param scaleMode: number = 1
   @Param start: number = 1
   @Param rtl: boolean = false
@@ -997,6 +1031,11 @@ struct ReaderOriginalBounds {
   @Param sourceHeight: number = 0
   private left: number = 0
   private top: number = 0
+
+  @Monitor('restingPan')
+  onPanSettled(): void {
+    this.getUIContext().getFrameNodeById('rkit-paged-content')?.setNeedsLayout()
+  }
   @BuilderParam content: () => void
 
   onMeasureSize(_self: GeometryInfo, children: Measurable[], constraints: ConstraintSizeOptions): SizeResult {
@@ -1020,7 +1059,12 @@ struct ReaderOriginalBounds {
   }
 
   onPlaceChildren(_self: GeometryInfo, children: Layoutable[], _constraints: ConstraintSizeOptions): void {
-    children[0].layout({ x: this.left, y: this.top })
+    const pan = this.restingPan
+    if (this.scaleMode > 1 && pan !== undefined && pan.matches(Number(_constraints.maxWidth), Number(_constraints.maxHeight))) {
+      children[0].layout({ x: this.left + pan.x, y: this.top + pan.y })
+    } else {
+      children[0].layout({ x: this.left, y: this.top })
+    }
   }
 
   build() { this.content() }
