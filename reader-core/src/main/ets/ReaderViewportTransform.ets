@@ -18,6 +18,31 @@ export class ReaderViewportGeometry {
     this.contentCenterX = contentCenterX
   }
 
+  // Keep page sizing separate from user zoom. At scale 1 the page is still
+  // eligible for progress, enhancement, automatic paging and native swipes.
+  pageScale: number = 1
+
+  scaledPage(mode: number, pixelsPerVp: number, sourceScale: number): ReaderViewportGeometry {
+    const width = this.width / this.contentWidth
+    const height = this.height / this.contentHeight
+    // Mihon CENTER_CROP fills uniformly. Smart fit follows the page orientation.
+    const factor = mode === 2 ? Math.max(width, height) : mode === 3 ? width : mode === 4 ? height :
+      mode === 5 ? sourceScale / pixelsPerVp : mode === 6 ?
+        (this.contentHeight > this.contentWidth ? width : height) : 1
+    if (!Number.isFinite(factor) || factor <= 0) return this
+    const result = new ReaderViewportGeometry(this.width, this.height, this.contentWidth * factor,
+      this.contentHeight * factor, this.nativeScale / factor, this.contentCenterX * factor)
+    result.pageScale = factor
+    return result
+  }
+
+  pageStart(start: number, rtl: boolean, vertical: boolean): ReaderViewportTransform {
+    const anchor = start === 1 ? (vertical ? 4 : rtl ? 3 : 2) : start
+    if (anchor === 4) return new ReaderViewportTransform()
+    return new ReaderViewportTransform(1, anchor === 3 ? -this.contentWidth : this.contentWidth,
+      this.contentHeight).constrained(this)
+  }
+
   maxScale(): number { return Math.min(12, Math.max(4, this.nativeScale * 2)) }
 }
 

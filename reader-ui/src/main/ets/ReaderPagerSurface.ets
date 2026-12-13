@@ -166,6 +166,8 @@ export struct ReaderPagerSurface {
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
   @Param fitPagedImageDecode: boolean = false
+  @Param imageScaleType: number = 1
+  @Param zoomStart: number = 1
   @Require @Param snapshot: ReaderPagedSnapshot
   @Require @Param active: boolean
   @Param command: ReaderPagerCommand | null = null
@@ -197,6 +199,7 @@ export struct ReaderPagerSurface {
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
           doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
           pageGap: this.pageGap, fitPagedImageDecode: this.fitPagedImageDecode,
+          imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,
           snapshot: this.snapshot, active: this.active,
           command: this.command,
           zoomResetCommand: this.zoomResetCommand,
@@ -265,6 +268,8 @@ struct ReaderNativePager {
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
   @Param fitPagedImageDecode: boolean = false
+  @Param imageScaleType: number = 1
+  @Param zoomStart: number = 1
   @Require @Param snapshot: ReaderPagedSnapshot
   @Require @Param active: boolean
   @Param command: ReaderPagerCommand | null = null
@@ -581,6 +586,7 @@ struct ReaderNativePager {
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
           doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
           pageGap: this.pageGap, fitPagedImageDecode: this.fitPagedImageDecode,
+          imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,
           viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight,
           snapshot: item.snapshot,
           entryTransition: item.selected ? this.entryTransition : null,

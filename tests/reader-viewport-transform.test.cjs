@@ -133,3 +133,21 @@ test('continuous short-row zoom retains real image inset and bounds the image, n
   near((g.height - g.contentHeight * moved.scale) / 2 + moved.y, 0)
   near(g.height, 220); near(g.contentHeight, 127)
 })
+
+test('page sizing and reading anchors work before manual zoom', () => {
+  const wide = new Geometry(400, 800, 400, 200)
+  const tall = new Geometry(400, 800, 200, 800)
+  for (const [mode, width, height] of [[1,1,1],[2,4,2],[3,1,2],[4,4,1],[5,0.5,0.5],[6,4,2]]) {
+    near(wide.scaledPage(mode, 3, 1.5).pageScale, width)
+    near(tall.scaledPage(mode, 3, 1.5).pageScale, height)
+  }
+  const g = wide.scaledPage(4, 3, 2)
+  near(g.pageStart(1, true, false).x, -600)
+  near(g.pageStart(1, false, false).x, 600)
+  near(g.pageStart(1, true, true).x, 0)
+  near(g.pageStart(2, true, false).x, 600)
+  near(g.pageStart(3, false, false).x, -600)
+  near(g.pageStart(4, false, false).x, 0)
+  near(tall.scaledPage(3, 3, 2).pageStart(2, false, false).y, 400)
+  assert.equal(g.pageStart(3, false, false).zoomed(), false)
+})

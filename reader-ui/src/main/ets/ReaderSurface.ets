@@ -100,6 +100,8 @@ export struct ReaderSurface {
   @Param pageTurnAnimation: boolean = false
   /** Opt in after the host has verified fit and native-detail zoom on its devices. */
   @Param fitPagedImageDecode: boolean = false
+  @Param imageScaleType: number = 1
+  @Param zoomStart: number = 1
   /** Disabled double tap routes a single immediately; hosts own the persisted choice. */
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
@@ -1221,6 +1223,7 @@ export struct ReaderSurface {
         } else {
           ReaderPagerSurface({
             fitPagedImageDecode: this.fitPagedImageDecode,
+            imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,
             loadingInk: this.loadingInk ?? this.canvasForeground,
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
             doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,

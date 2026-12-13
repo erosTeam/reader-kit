@@ -120,6 +120,8 @@ export struct ReaderPagedViewport {
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param pageGap: number = 0
   @Param fitPagedImageDecode: boolean = false
+  @Param imageScaleType: number = 1
+  @Param zoomStart: number = 1
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   @Require @Param snapshot: ReaderPagedSnapshot
@@ -185,7 +187,7 @@ export struct ReaderPagedViewport {
         `${frame.slotId}:${frame.asset.zoomOriginRequestId ?? frame.asset.assetRequestId}:${frame.part.fragment}`).join('|')
   }
 
-  @Monitor('snapshot', 'active', 'selected', 'pageGap')
+  @Monitor('snapshot', 'active', 'selected', 'pageGap', 'imageScaleType', 'zoomStart', 'viewportWidth', 'viewportHeight')
   onContentChanged(): void {
     if (!this.active || !this.selected || this.tapNavigation !== this.tapNavigationKey()) this.tapArbiter.cancel()
     const recoveryIdentity = `${this.snapshot.topologyRevision}:${this.snapshot.displayIndex}:${this.snapshot.kind}`
@@ -225,16 +227,18 @@ export struct ReaderPagedViewport {
     if (failed) this.recovering = true
     else if (this.snapshot.frames.length > 0 && this.snapshot.frames.every((frame: ReaderPagedFrame) =>
       frame.asset.phase === 'displayed')) this.recovering = false
-    const identity = this.identity()
+    const identity = this.identity() + (this.imageScaleType > 1 ?
+      ':' + this.pageIdentity : '')
+    if (this.selected && this.imageScaleType > 1 && this.pageScale !== 1) this.entryTransition?.cancel()
     if (identity !== this.transformIdentity || !this.selected || failed) {
       this.cancelGesture()
       this.transformIdentity = identity
-      this.setZoomState(new ReaderViewportTransform())
+      this.setZoomState(this.imageScaleType > 1 && !failed ? this.pageStart() : new ReaderViewportTransform())
       this.pinchAdjusted = false
     } else if (!this.gesturesEnabled()) {
       this.cancelGesture()
       if (this.zoomState.zoomed()) this.setZoomState(this.zoomState.constrained(this.geometry()))
-      else this.setZoomState(new ReaderViewportTransform())
+      else if (this.imageScaleType <= 1) this.setZoomState(new ReaderViewportTransform())
     } else if (this.zoomState.x !== 0 || this.zoomState.y !== 0) {
       // Center is always inside the allowed range. Routine page updates
       // at zero offset need no frame ratio or crop geometry for clamping.
@@ -256,7 +260,7 @@ export struct ReaderPagedViewport {
 
   @Monitor('zoomState', 'zoomAnimating', 'pinching', 'active', 'selected')
   onInputStateChanged(): void {
-    if (this.selected && (this.zoomState.zoomed() || this.zoomAnimating || this.pinching ||
+    if (this.selected && (this.pageScale !== 1 || this.zoomState.zoomed() || this.zoomAnimating || this.pinching ||
       this.zoomState.x !== 0 || this.zoomState.y !== 0)) this.entryTransition?.cancel()
     this.onInputLockChange(this.selected && this.active &&
       (this.zoomState.zoomed() || this.zoomAnimating || this.pinching))
@@ -272,7 +276,7 @@ export struct ReaderPagedViewport {
       command.navigationRevision !== this.snapshot.navigationRevision) return
     this.cancelGesture()
     this.pinchAdjusted = false
-    this.zoomState = new ReaderViewportTransform()
+    this.zoomState = this.imageScaleType > 1 ? this.pageStart() : new ReaderViewportTransform()
     this.onZoomedChange(false)
     this.logTransform('menu-reset')
   }
@@ -346,6 +350,7 @@ export struct ReaderPagedViewport {
         (rotated ? frame.asset.page?.thumbnail.width ?? 0 : frame.asset.page?.thumbnail.height ?? 0)
       return intrinsicHeight > 0 ? intrinsicHeight / this.containedHeight(frame) : 2
     })
+    let fitted: ReaderViewportGeometry
     if (this.splitLayout()) {
       const widths = this.snapshot.frames.map((frame: ReaderPagedFrame): number =>
         this.containedHeight(frame) * readerPagedFrameAspectRatio(frame, this.snapshot.policy))
@@ -355,11 +360,53 @@ export struct ReaderPagedViewport {
       const slotWidth = this.equalSlotWidth()
       const left = -this.viewportWidth / 2 + (slotWidth - widths[0]) / 2
       const right = this.viewportWidth / 2 - (slotWidth - widths[1]) / 2
-      return new ReaderViewportGeometry(this.viewportWidth, this.viewportHeight,
+      fitted = new ReaderViewportGeometry(this.viewportWidth, this.viewportHeight,
         right - left, Math.max(...heights), Math.max(1, ...scales), (left + right) / 2)
+    } else {
+      fitted = new ReaderViewportGeometry(this.viewportWidth, this.viewportHeight,
+        height * this.totalRatio(), height, Math.max(1, ...scales))
     }
-    return new ReaderViewportGeometry(this.viewportWidth, this.viewportHeight,
-      height * this.totalRatio(), height, Math.max(1, ...scales))
+    return this.imageScaleType > 1 ?
+      fitted.scaledPage(this.imageScaleType, this.getUIContext().vp2px(1), Math.max(...scales)) : fitted
+  }
+
+  @Computed
+  private get pageGeometry(): ReaderViewportGeometry { return this.geometry() }
+
+  @Computed
+  private get pageScale(): number {
+    return this.imageScaleType > 1 && this.snapshot.frames.length > 0 &&
+      !this.snapshot.frames.some((frame: ReaderPagedFrame) => frame.asset.phase === 'failed') ?
+      this.pageGeometry.pageScale : 1
+  }
+
+  private get pageIdentity(): string {
+    const g = this.pageGeometry
+    return `${this.imageScaleType}:${this.zoomStart}:${g.width}:${g.height}:${g.contentWidth}:${g.contentHeight}`
+  }
+
+  private pageStart(): ReaderViewportTransform {
+    return this.pageGeometry.pageStart(this.zoomStart, this.snapshot.policy.direction === 'rtl',
+      this.snapshot.policy.pagingAxis === 'vertical')
+  }
+
+  // At the initial scale only consume motion toward unseen content. At either
+  // edge the opposite gesture belongs to the native pager again.
+  @Computed
+  private get panDirection(): PanDirection {
+    if (this.zoomState.zoomed()) return PanDirection.All
+    if (this.pageScale <= 1) return PanDirection.None
+    const g = this.pageGeometry
+    const x = this.zoomState.x + g.contentCenterX
+    const y = this.zoomState.y
+    const dx = (g.contentWidth - g.width) / 2
+    const dy = (g.contentHeight - g.height) / 2
+    let direction = PanDirection.None
+    if (x + dx > 0.01) direction |= PanDirection.Left
+    if (dx - x > 0.01) direction |= PanDirection.Right
+    if (y + dy > 0.01) direction |= PanDirection.Up
+    if (dy - y > 0.01) direction |= PanDirection.Down
+    return direction
   }
 
   private logTransform(action: string): void {
@@ -381,7 +428,7 @@ export struct ReaderPagedViewport {
     // Even duration 0 flushes ArkUI layout. Like continuous reading, start
     // an animation only for a real double tap, outside normal page updates.
     this.getUIContext().animateTo({ duration: READER_DOUBLE_TAP_ZOOM_DURATION_MS, curve: Curve.FastOutSlowIn }, (): void => {
-      this.setZoomState(target === 1 ? new ReaderViewportTransform() : this.zoomState.zoom(geometry, target, x, y))
+      this.setZoomState(target === 1 ? this.pageStart() : this.zoomState.zoom(geometry, target, x, y))
     })
     this.animationTimer = setTimeout((): void => {
       this.animationTimer = 0
@@ -414,12 +461,12 @@ export struct ReaderPagedViewport {
   private endPinch(): void {
     if (!this.pinching) return
     this.pinching = false
-    this.zoomState = this.zoomState.settled(this.geometry())
+    this.zoomState = this.zoomState.zoomed() ? this.zoomState.settled(this.geometry()) : this.pageStart()
     this.logTransform('pinch')
   }
 
   private beginPan(): void {
-    this.ignorePan = this.pinching || !this.gesturesEnabled() || !this.zoomState.zoomed()
+    this.ignorePan = this.pinching || !this.gesturesEnabled() || this.panDirection === PanDirection.None
     this.panning = !this.ignorePan
     if (!this.panning) return
     this.tapArbiter.cancel()
@@ -432,7 +479,8 @@ export struct ReaderPagedViewport {
   private updatePan(event?: GestureEvent): void {
     if (!this.panning || this.ignorePan || this.pinching || !this.gesturesEnabled() ||
       event === undefined || this.gestureIdentity !== this.identity()) return
-    this.zoomState = this.panStart.pan(this.geometry(), event.offsetX, event.offsetY)
+    this.zoomState = new ReaderViewportTransform(this.panStart.scale, this.panStart.x + event.offsetX,
+      this.panStart.y + event.offsetY).constrained(this.pageGeometry)
   }
 
   private endPan(): void {
@@ -518,7 +566,7 @@ export struct ReaderPagedViewport {
                 item.slotId === frame.slotId && item.part.fragment === frame.part.fragment) ?? frame,
               policy: this.snapshot.policy,
               pagedDecode: !this.fitPagedImageDecode ? 'default' :
-                this.selected && (this.zoomState.zoomed() || this.pinching) ? 'original' : 'fit',
+                this.selected && (this.pageScale > 1 || this.zoomState.zoomed() || this.pinching) ? 'original' : 'fit',
               compact: this.snapshot.frames.length > 1, joinedRatio: this.joinedRatio,
               selectionId: this.selected ? this.snapshot.selectionId : 0,
               navigationRevision: this.selected ? this.snapshot.navigationRevision : 0,
@@ -553,7 +601,7 @@ export struct ReaderPagedViewport {
         .aspectRatio(this.joinedRatio)
         .width(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportWidth : this.frameHeight() * this.totalRatio())
         .height(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportHeight : this.frameHeight())
-        .scale({ x: this.zoomState.scale, y: this.zoomState.scale })
+        .scale({ x: this.pageScale * this.zoomState.scale, y: this.pageScale * this.zoomState.scale })
         .translate({ x: this.zoomState.x, y: this.zoomState.y })
         .id(this.selected ? 'rkit-paged-content' : `rkit-cached-content-${this.snapshot.displayIndex}`)
       }
@@ -586,7 +634,7 @@ export struct ReaderPagedViewport {
       this.measuredViewportHeight = Math.max(1, Number(size.height))
       this.entryViewportLaidOut = true
       if (this.zoomState.zoomed() || this.zoomState.x !== 0 || this.zoomState.y !== 0) {
-        this.setZoomState(this.zoomState.settled(this.geometry()))
+        this.setZoomState(this.zoomState.zoomed() ? this.zoomState.settled(this.geometry()) : this.pageStart())
       }
     })
     .gesture(GestureGroup(GestureMode.Parallel,
@@ -605,7 +653,8 @@ export struct ReaderPagedViewport {
         .onActionUpdate((event?: GestureEvent): void => { this.updatePinch(event) })
         .onActionEnd((): void => { this.endPinch() })
         .onActionCancel((): void => { this.endPinch() }),
-      PanGesture({ fingers: 1, direction: PanDirection.All, distance: this.zoomState.zoomed() ? 1 : 10000 })
+      PanGesture({ fingers: 1, direction: this.panDirection === PanDirection.None ? PanDirection.All : this.panDirection,
+        distance: this.panDirection === PanDirection.None ? 10000 : 1 })
         .onActionStart((): void => { this.beginPan() })
         .onActionUpdate((event?: GestureEvent): void => { this.updatePan(event) })
         .onActionEnd((): void => { this.endPan() })
