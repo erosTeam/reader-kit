@@ -108,6 +108,37 @@ export class ReaderEntryGeometryGate {
   }
 }
 
+// The two columns have equal widths even if the actual images do not.
+// Gesture bounds and the current measure pass must use the same outer edges.
+class ReaderSplitMeasure {
+  ratios: number[]
+  heights: number[]
+  gap: number
+  slotWidth: number = 0
+
+  constructor(ratios: number[], heights: number[], gap: number) {
+    this.ratios = ratios
+    this.heights = heights
+    this.gap = gap
+  }
+
+  containedHeight(width: number, height: number, index: number): number {
+    return Math.min(height, Math.max(1, (width - this.gap) / 2) / this.ratios[index])
+  }
+
+  page(width: number, height: number, mode: number, density: number): ReaderViewportGeometry {
+    const slot = Math.max(1, (width - this.gap) / 2)
+    const heights = [this.containedHeight(width, height, 0), this.containedHeight(width, height, 1)]
+    const left = -width / 2 + (slot - heights[0] * this.ratios[0]) / 2
+    const right = width / 2 - (slot - heights[1] * this.ratios[1]) / 2
+    const scale = Math.max(...heights.map((h: number, i: number): number =>
+      this.heights[i] > 0 ? this.heights[i] / h : 2))
+    const fitted = new ReaderViewportGeometry(width, height, right - left, Math.max(...heights),
+      Math.max(1, scale), (left + right) / 2)
+    return mode > 1 ? fitted.scaledPage(mode, density, scale) : fitted
+  }
+}
+
 // Once a drag finishes, make its position part of the layout from which
 // the system animates. A differently sized window uses its own page start.
 class ReaderRestingPan {
@@ -364,33 +395,16 @@ export struct ReaderPagedViewport {
       return new ReaderViewportGeometry(this.viewportWidth, this.viewportHeight,
         this.viewportWidth, this.viewportHeight, 2)
     }
-    const height = this.frameHeight()
-    const scales = this.snapshot.frames.map((frame: ReaderPagedFrame): number => {
-      const rotated = rotatedFrame(frame, this.snapshot.policy)
-      const intrinsicHeight = frame.asset.kind === 'original'
-        ? (rotated ? (frame.asset.page?.width ?? 0) * frame.crop.region(frame.part).width :
-          (frame.asset.page?.height ?? 0) * frame.crop.region(frame.part).height) :
-        (rotated ? frame.asset.page?.thumbnail.width ?? 0 : frame.asset.page?.thumbnail.height ?? 0)
-      return intrinsicHeight > 0 ? intrinsicHeight / this.containedHeight(frame) : 2
-    })
-    let fitted: ReaderViewportGeometry
-    if (this.splitLayout()) {
-      const widths = this.snapshot.frames.map((frame: ReaderPagedFrame): number =>
-        this.containedHeight(frame) * readerPagedFrameAspectRatio(frame, this.snapshot.policy))
-      const heights = this.snapshot.frames.map((frame: ReaderPagedFrame): number => this.containedHeight(frame))
-      // The whole equal-slot Row scales, including the gap between narrow images.
-      // Preserve the actual asymmetric outer edges rather than summing image widths.
-      const slotWidth = this.equalSlotWidth()
-      const left = -this.viewportWidth / 2 + (slotWidth - widths[0]) / 2
-      const right = this.viewportWidth / 2 - (slotWidth - widths[1]) / 2
-      fitted = new ReaderViewportGeometry(this.viewportWidth, this.viewportHeight,
-        right - left, Math.max(...heights), Math.max(1, ...scales), (left + right) / 2)
-    } else {
-      fitted = new ReaderViewportGeometry(this.viewportWidth, this.viewportHeight,
-        height * this.totalRatio(), height, Math.max(1, ...scales))
+    const density = this.imageScaleType > 1 ? this.getUIContext().vp2px(1) : 1
+    if (this.splitMeasure !== undefined) {
+      return this.splitMeasure.page(this.viewportWidth, this.viewportHeight, this.imageScaleType, density)
     }
+    const height = this.frameHeight()
+    const scales = this.sourceHeights.map((h: number): number => h > 0 ? h / height : 2)
+    const fitted = new ReaderViewportGeometry(this.viewportWidth, this.viewportHeight,
+      height * this.totalRatio(), height, Math.max(1, ...scales))
     return this.imageScaleType > 1 ?
-      fitted.scaledPage(this.imageScaleType, this.getUIContext().vp2px(1), Math.max(...scales)) : fitted
+      fitted.scaledPage(this.imageScaleType, density, Math.max(...scales)) : fitted
   }
 
   @Computed
@@ -510,7 +524,7 @@ export struct ReaderPagedViewport {
 
   private endPan(): void {
     if (this.panning && !this.ignorePan) {
-      if (this.measuredPageRatio !== undefined && this.zoomState.scale === 1) {
+      if ((this.measuredPageRatio !== undefined || this.splitBounds !== undefined) && this.zoomState.scale === 1) {
         const start = this.pageStart()
         this.restingPan = new ReaderRestingPan(this.viewportWidth, this.viewportHeight,
           this.zoomState.x - start.x, this.zoomState.y - start.y)
@@ -544,10 +558,31 @@ export struct ReaderPagedViewport {
     return Math.max(1, (this.viewportWidth - this.effectivePageGap()) / Math.max(1, this.snapshot.frames.length))
   }
 
-  private containedHeight(frame: ReaderPagedFrame): number {
-    return this.splitLayout()
-      ? Math.min(this.viewportHeight, this.equalSlotWidth() /
-        readerPagedFrameAspectRatio(frame, this.snapshot.policy)) : this.frameHeight()
+  @Computed
+  private get sourceHeights(): number[] {
+    return this.snapshot.frames.map((frame: ReaderPagedFrame): number => {
+      const rotated = rotatedFrame(frame, this.snapshot.policy)
+      return frame.asset.kind === 'original'
+        ? (rotated ? (frame.asset.page?.width ?? 0) * frame.crop.region(frame.part).width :
+          (frame.asset.page?.height ?? 0) * frame.crop.region(frame.part).height) :
+        (rotated ? frame.asset.page?.thumbnail.width ?? 0 : frame.asset.page?.thumbnail.height ?? 0)
+    })
+  }
+
+  @Computed
+  private get splitMeasure(): ReaderSplitMeasure | undefined {
+    if (!this.splitLayout()) return undefined
+    return new ReaderSplitMeasure(this.snapshot.frames.map((frame: ReaderPagedFrame): number =>
+      readerPagedFrameAspectRatio(frame, this.snapshot.policy)), this.sourceHeights, this.effectivePageGap())
+  }
+
+  @Computed
+  private get splitBounds(): ReaderSplitMeasure | undefined {
+    if (!this.splitLayout() || this.recovering || this.entryTransition?.pending() === true ||
+      this.snapshot.frames.some((frame: ReaderPagedFrame): boolean => frame.asset.kind !== 'original' ||
+        frame.part.fragment !== 'whole' || rotatedFrame(frame, this.snapshot.policy) ||
+        readerPagedFrameAspectRatio(frame, this.snapshot.policy) <= 0)) return undefined
+    return this.splitMeasure
   }
 
   private equalSlots(): boolean {
@@ -558,14 +593,14 @@ export struct ReaderPagedViewport {
 
   /** Unknown ratios never determine image size. A single whole page fits the
    * viewport; joined spreads temporarily keep separate slots until both real
-   * ratios are known. Entry/crop/rotation keep their measured contracts. */
+   * ratios are known. Entry and rotated wide pages keep their measured contracts. */
   private fitWholePageInViewport(): boolean {
     if (this.snapshot.frames.length !== 1) return false
     const frame = this.snapshot.frames[0]
     if (readerPagedFrameAspectRatio(frame, this.snapshot.policy) <= 0) return true
     return this.joinedRatio === undefined && this.snapshot.policy.layout === 'single' && !this.snapshot.policy.splitWidePages &&
       !this.snapshot.policy.rotateWidePages && frame.asset.kind === 'original' &&
-      frame.part.fragment === 'whole' && !frame.crop.applied() && this.entryTransition?.pending() !== true
+      frame.part.fragment === 'whole' && this.entryTransition?.pending() !== true
   }
 
   @Computed
@@ -574,7 +609,7 @@ export struct ReaderPagedViewport {
       (this.snapshot.frames.length === 1 && this.snapshot.policy.layout !== 'spread' && !this.snapshot.policy.automaticPaging) ||
       this.entryTransition?.pending() === true ||
       this.snapshot.frames.some((frame: ReaderPagedFrame) => readerPagedFrameAspectRatio(frame, this.snapshot.policy) <= 0 ||
-        frame.asset.kind !== 'original' || frame.part.fragment !== 'whole' || frame.crop.applied() || rotatedFrame(frame, this.snapshot.policy))) {
+        frame.asset.kind !== 'original' || frame.part.fragment !== 'whole' || rotatedFrame(frame, this.snapshot.policy))) {
       return undefined
     }
     return this.totalRatio()
@@ -593,7 +628,7 @@ export struct ReaderPagedViewport {
   @Computed
   private get rowTransform(): ReaderViewportTransform {
     const zoom = this.zoomState
-    if (this.measuredPageRatio === undefined) {
+    if (this.measuredPageRatio === undefined && this.splitBounds === undefined) {
       return new ReaderViewportTransform(this.pageScale * zoom.scale, zoom.x, zoom.y)
     }
     const start = this.pageStart()
@@ -613,12 +648,13 @@ export struct ReaderPagedViewport {
     Stack() {
       ReaderOriginalBounds({
         ratio: this.measuredPageRatio ?? this.joinedRatio, restingPan: this.restingPan, contentId: this.contentId(),
-        scaleMode: this.measuredPageRatio === undefined ? 1 : this.imageScaleType,
+        split: this.splitBounds,
+        scaleMode: this.measuredPageRatio === undefined && this.splitBounds === undefined ? 1 : this.imageScaleType,
         start: this.zoomStart, rtl: this.snapshot.policy.direction === 'rtl',
         vertical: this.snapshot.policy.pagingAxis === 'vertical',
         sourceHeight: this.imageScaleType === 5 ? this.pageGeometry.contentHeight : 0
       }) {
-        Row({ space: this.effectivePageGap() }) {
+        Row({ space: this.splitBounds !== undefined ? 0 : this.effectivePageGap() }) {
           ForEach(this.snapshot.frames, (frame: ReaderPagedFrame) => {
             // Resolve the current frame by key on same-key updates. Each child
             // consumes only its own asset, even while the other side is decoding.
@@ -630,7 +666,7 @@ export struct ReaderPagedViewport {
               policy: this.snapshot.policy,
               pagedDecode: !this.fitPagedImageDecode ? 'default' :
                 this.selected && (this.pageScale > 1 || this.zoomState.zoomed() || this.pinching) ? 'original' : 'fit',
-              compact: this.snapshot.frames.length > 1, joinedRatio: this.joinedRatio,
+              compact: this.snapshot.frames.length > 1, column: this.splitBounds, joinedRatio: this.joinedRatio,
               selectionId: this.selected ? this.snapshot.selectionId : 0,
               navigationRevision: this.selected ? this.snapshot.navigationRevision : 0,
               topologyRevision: this.snapshot.topologyRevision,
@@ -664,8 +700,8 @@ export struct ReaderPagedViewport {
         // An explicit aspectRatio caps a joined Row at its parent's width
         // even when the measured spread must overflow it for panning.
         .aspectRatio(this.measuredPageRatio === undefined ? this.joinedRatio : undefined)
-        .width(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportWidth : this.frameHeight() * this.totalRatio())
-        .height(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportHeight : this.frameHeight())
+        .width(this.splitBounds !== undefined || this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportWidth : this.frameHeight() * this.totalRatio())
+        .height(this.splitBounds !== undefined || this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportHeight : this.frameHeight())
         .scale({ x: this.rowTransform.scale, y: this.rowTransform.scale })
         .translate({ x: this.rowTransform.x, y: this.rowTransform.y })
         .id(this.contentId())
@@ -751,6 +787,7 @@ struct ReaderPagedCell {
   @Require @Param frameWidth: number
   @Require @Param frameHeight: number
   @Param fitViewport: boolean = false
+  @Param column: ReaderSplitMeasure | undefined = undefined
   @Param joinedRatio: number | undefined = undefined
   @Require @Param active: boolean
   @Local private retainedFrameValue: ReaderPagedFrame | null = null
@@ -915,7 +952,8 @@ struct ReaderPagedCell {
           entryLayoutHeight: this.entryGeometryReady ? this.imageHeight : 0,
           allocatedWidth: this.imageWidth,
           allocatedHeight: this.imageHeight,
-          geometryAllocationRequired: true, nativeFit: this.fitViewport && !this.compact, fittedCell: this.joinedRatio !== undefined,
+          geometryAllocationRequired: true, column: this.column,
+          nativeFit: this.column !== undefined || (this.fitViewport && !this.compact), fittedCell: this.joinedRatio !== undefined,
           slotId: this.slotId, assetRequestId: this.presentedFrame().asset.assetRequestId,
           renderedFragment: this.renderedFragment,
           rotateClockwise: this.rotateClockwise(),
@@ -937,8 +975,8 @@ struct ReaderPagedCell {
           },
         })
           .opacity(this.imagePresentation().pixels ? 1 : 0)
-          .width(this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageWidth)
-          .height(this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageHeight)
+          .width(this.column !== undefined || this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageWidth)
+          .height(this.column !== undefined || this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageHeight)
           .zIndex(this.retainedFrameValue !== null &&
             (this.imageEffects.hdrBrightness || this.frame.asset.phase === 'decoding') ? 1 : 0)
         if (this.retainedFrameValue !== null) {
@@ -956,7 +994,8 @@ struct ReaderPagedCell {
             entryLayoutHeight: this.entryGeometryReady ? this.imageHeight : 0,
             allocatedWidth: this.imageWidth,
             allocatedHeight: this.imageHeight,
-            geometryAllocationRequired: true, nativeFit: this.fitViewport && !this.compact, fittedCell: this.joinedRatio !== undefined,
+            geometryAllocationRequired: true, column: this.column,
+            nativeFit: this.column !== undefined || (this.fitViewport && !this.compact), fittedCell: this.joinedRatio !== undefined,
             slotId: this.slotId, assetRequestId: this.frame.asset.assetRequestId,
             renderedFragment: this.renderedFragment,
             rotateClockwise: this.rotateClockwise(),
@@ -969,8 +1008,8 @@ struct ReaderPagedCell {
             // Keep it behind the original's letterbox until presentation.
             .opacity(this.imagePresentation().pixels && (this.frame.asset.phase === 'displayed' ||
               this.frame.asset.retainedUri !== this.frame.asset.uri) ? 1 : 0)
-            .width(this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageWidth)
-            .height(this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageHeight)
+            .width(this.column !== undefined || this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageWidth)
+            .height(this.column !== undefined || this.fitViewport || this.joinedRatio !== undefined ? '100%' : this.imageHeight)
             .zIndex(!this.imageEffects.hdrBrightness && this.frame.asset.phase === 'displayed' ? 1 : 0)
         }
       }
@@ -981,8 +1020,8 @@ struct ReaderPagedCell {
           frame: this.frame, entryTransition: this.entryTransition }).zIndex(2)
       }
     }
-    .width(this.joinedRatio !== undefined ? `${100 * this.imageRatio / this.joinedRatio}%` : this.fitViewport && !this.compact ? '100%' : this.cellWidth())
-    .height(this.joinedRatio !== undefined || (this.fitViewport && !this.compact) ? '100%' : this.frameHeight).clip(this.joinedRatio === undefined)
+    .width(this.column !== undefined ? '50%' : this.joinedRatio !== undefined ? `${100 * this.imageRatio / this.joinedRatio}%` : this.fitViewport && !this.compact ? '100%' : this.cellWidth())
+    .height(this.column !== undefined || this.joinedRatio !== undefined || (this.fitViewport && !this.compact) ? '100%' : this.frameHeight).clip(this.joinedRatio === undefined)
     .id(`rkit-part-${this.frame.part.sourceIndex}-${this.frame.part.fragment}`)
   }
 }
@@ -1029,6 +1068,8 @@ struct ReaderOriginalBounds {
   @Param ratio: number | undefined = undefined
   @Param contentId: string = ''
   @Param restingPan: ReaderRestingPan | undefined = undefined
+  @Param split: ReaderSplitMeasure | undefined = undefined
+  @Param column: ReaderSplitMeasure | undefined = undefined
   @Param scaleMode: number = 1
   @Param start: number = 1
   @Param rtl: boolean = false
@@ -1039,7 +1080,7 @@ struct ReaderOriginalBounds {
 
   // A decoded ratio or a new setting can arrive after the first measure,
   // including on a cached page. The viewport size need not change then.
-  @Monitor('restingPan', 'scaleMode', 'ratio', 'sourceHeight', 'start', 'rtl', 'vertical')
+  @Monitor('split', 'restingPan', 'scaleMode', 'ratio', 'sourceHeight', 'start', 'rtl', 'vertical')
   onPageLayoutChanged(): void {
     if (this.contentId.length > 0) this.getUIContext().getFrameNodeById(this.contentId)?.setNeedsLayout()
   }
@@ -1048,21 +1089,33 @@ struct ReaderOriginalBounds {
   onMeasureSize(_self: GeometryInfo, children: Measurable[], constraints: ConstraintSizeOptions): SizeResult {
     this.left = 0
     this.top = 0
+    const w = Number(constraints.maxWidth)
+    const h = Number(constraints.maxHeight)
+    if (this.split !== undefined) {
+      const page = this.split.page(w, h, this.scaleMode, this.getUIContext().vp2px(1))
+      // Each half of the Row spans one column plus the gap. Centering the
+      // image in its narrower slot leaves exactly one scaled gap between them.
+      this.split.slotWidth = Math.max(1, (w - this.split.gap) / 2) * page.pageScale
+      return this.measurePage(children[0], page, (w + this.split.gap) * page.pageScale, h * page.pageScale)
+    }
     if (this.ratio === undefined) return children[0].measure(constraints)
-    const height = Math.min(Number(constraints.maxHeight), Number(constraints.maxWidth) / this.ratio)
+    const height = Math.min(h, (this.column?.slotWidth ?? w) / this.ratio)
     const width = height * this.ratio
     if (this.scaleMode > 1 && height > 0) {
-      const viewport = new ReaderViewportGeometry(Number(constraints.maxWidth), Number(constraints.maxHeight), width, height)
+      const viewport = new ReaderViewportGeometry(w, h, width, height)
       // sourceHeight is already converted from source pixels to vp.
       const page = viewport.scaledPage(this.scaleMode, 1, this.sourceHeight / height)
-      const anchor = page.pageStart(this.start, this.rtl, this.vertical)
-      const size = children[0].measure({ minWidth: page.contentWidth, maxWidth: page.contentWidth,
-        minHeight: page.contentHeight, maxHeight: page.contentHeight })
-      this.left = (page.width - size.width) / 2 + anchor.x
-      this.top = (page.height - size.height) / 2 + anchor.y
-      return { width: page.width, height: page.height }
+      return this.measurePage(children[0], page, page.contentWidth, page.contentHeight)
     }
     return children[0].measure({ minWidth: width, maxWidth: width, minHeight: height, maxHeight: height })
+  }
+
+  private measurePage(child: Measurable, page: ReaderViewportGeometry, width: number, height: number): SizeResult {
+    const anchor = page.pageStart(this.start, this.rtl, this.vertical)
+    const size = child.measure({ minWidth: width, maxWidth: width, minHeight: height, maxHeight: height })
+    this.left = (page.width - size.width) / 2 + anchor.x
+    this.top = (page.height - size.height) / 2 + anchor.y
+    return { width: page.width, height: page.height }
   }
 
   onPlaceChildren(_self: GeometryInfo, children: Layoutable[], _constraints: ConstraintSizeOptions): void {
@@ -1113,19 +1166,44 @@ export struct ReaderPagedImage {
   @Param allocatedWidth: number = 0
   @Param allocatedHeight: number = 0
   @Param geometryAllocationRequired: boolean = false
+  @Param column: ReaderSplitMeasure | undefined = undefined
   @Param nativeFit: boolean = false
   @Param fittedCell: boolean = false
 
   @Computed
   private get nativeRatio(): number | undefined {
-    if (!this.nativeFit || this.rotateClockwise || this.frame.part.fragment !== 'whole' ||
-      this.frame.crop.applied()) return undefined
+    if (!this.nativeFit || this.rotateClockwise || this.frame.part.fragment !== 'whole') return undefined
+    if (this.frame.crop.applied()) {
+      const ratio = readerPagedFrameAspectRatio(this.frame)
+      return ratio > 0 ? ratio : undefined
+    }
     const width = this.frame.asset.pixelSize?.width ?? this.frame.asset.page?.width ?? 0
     const height = this.frame.asset.pixelSize?.height ?? this.frame.asset.page?.height ?? 0
     return width > 0 && height > 0 ? width / height : undefined
   }
   @Computed
   private get fillsOriginalBounds(): boolean { return this.fittedCell || this.nativeRatio !== undefined }
+
+  // The clip is the cropped page. Size and position the full bitmap in
+  // that clip's coordinate space so both follow the same rotation layout.
+  @Computed
+  private get bitmapWidth(): Length {
+    return this.fillsOriginalBounds ? `${100 / this.cropRegion.width}%` : this.renderWidth() / this.cropRegion.width
+  }
+
+  @Computed
+  private get bitmapHeight(): Length {
+    return this.fillsOriginalBounds ? `${100 / this.cropRegion.height}%` : this.renderHeight() / this.cropRegion.height
+  }
+
+  @Computed
+  private get bitmapPosition(): Position {
+    const region = this.cropRegion
+    if (this.fillsOriginalBounds) {
+      return { x: `${-100 * region.x / region.width}%`, y: `${-100 * region.y / region.height}%` }
+    }
+    return { x: -this.renderWidth() * region.x / region.width, y: -this.renderHeight() * region.y / region.height }
+  }
 
   // Loading feedback follows the actual native decode; stable presentation
   // remains a separate, post-frame receipt for entry and return ownership.
@@ -1839,14 +1917,14 @@ export struct ReaderPagedImage {
         } else if (this.originalMountReady() && this.frame.asset.uri.length > 0 &&
           this.frame.asset.kind === 'original') {
           // Full-page and cropped geometry share one native Image owner.
-          ReaderOriginalBounds({ ratio: this.nativeRatio }) {
+          ReaderOriginalBounds({ ratio: this.nativeRatio, column: this.column }) {
             Stack({ alignContent: Alignment.TopStart }) {
               Image(this.originalImageSource())
                 .opacity(((this.quarantineOriginal || this.guardUndecodedOriginal) &&
                   this.stableDrawableIdentity !== this.originalGeometryIdentity()) ||
                   (this.hdrVisible && this.hdrOpaquePageKey === this.hdrContentKey()) ? 0 : 1)
-                .width(this.fillsOriginalBounds ? '100%' : this.renderWidth() / this.cropRegion.width)
-                .height(this.fillsOriginalBounds ? '100%' : this.renderHeight() / this.cropRegion.height)
+                .width(this.bitmapWidth)
+                .height(this.bitmapHeight)
                 .id(this.entryLeafId())
                 .interpolation(this.imageInterpolation)
                 .attributeModifier(this.drawableModifier)
@@ -1854,10 +1932,7 @@ export struct ReaderPagedImage {
                 .onAreaChange(this.entryTransition?.pending() === true
                   ? (): void => this.publishEntryTarget() : undefined)
                 .objectFit(this.frame.part.fragment !== 'whole' || this.frame.crop.applied() ? ImageFit.Fill : ImageFit.Contain)
-                .position({
-                  x: -this.renderWidth() * this.cropRegion.x / this.cropRegion.width,
-                  y: -this.renderHeight() * this.cropRegion.y / this.cropRegion.height,
-                })
+                .position(this.bitmapPosition)
                 .onComplete((event): void => {
                   if (event?.loadingStatus === 1) this.originalImageCompleted(event.width, event.height)
                 })
@@ -1883,12 +1958,9 @@ export struct ReaderPagedImage {
                     if (this.hdrOpaquePageKey === identity) this.hdrOpaquePageKey = ''
                   },
                 })
-                  .width(this.fillsOriginalBounds ? '100%' : this.renderWidth() / this.cropRegion.width)
-                  .height(this.fillsOriginalBounds ? '100%' : this.renderHeight() / this.cropRegion.height)
-                  .position({
-                    x: -this.renderWidth() * this.cropRegion.x / this.cropRegion.width,
-                    y: -this.renderHeight() * this.cropRegion.y / this.cropRegion.height,
-                  })
+                  .width(this.bitmapWidth)
+                  .height(this.bitmapHeight)
+                  .position(this.bitmapPosition)
                   .hitTestBehavior(HitTestMode.None)
               }
               // The native image filter tints the white of the page while retaining
@@ -1910,7 +1982,7 @@ export struct ReaderPagedImage {
             .width(this.fillsOriginalBounds ? '100%' : this.renderWidth())
             .height(this.fillsOriginalBounds ? '100%' : this.renderHeight())
             .aspectRatio(this.nativeRatio)
-            .clip(!this.fittedCell)
+            .clip(!this.fittedCell || this.frame.crop.applied())
             .rotate({ angle: this.rotateClockwise ? 90 : 0 })
           }
         } else if (this.frame.asset.uri.length > 0 &&

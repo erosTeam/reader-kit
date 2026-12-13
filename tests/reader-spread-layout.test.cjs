@@ -23,8 +23,8 @@ function subject(file, names, prelude = '') {
 const src = fs.readFileSync(path.join(__dirname, '../reader-ui/src/main/ets/ReaderPagedViewport.ets'), 'utf8')
 const rotated = src.slice(src.indexOf('function rotatedFrame('), src.indexOf('/** Entry eligibility'))
 const Viewport = subject('ReaderPagedViewport', ['geometry', 'contentRatio', 'totalRatio', 'frameHeight', 'splitLayout',
-  'effectivePageGap', 'equalSlotWidth', 'containedHeight', 'equalSlots'],
-  rotated + '\nfunction normalizedReaderPageGap(value) { return Number.isFinite(value) ? Math.max(0, Math.min(96, value)) : 0 }')
+  'effectivePageGap', 'equalSlotWidth', 'sourceHeights', 'splitMeasure', 'equalSlots'],
+  rotated + src.slice(src.indexOf('class ReaderSplitMeasure'), src.indexOf('class ReaderRestingPan')) + '\nfunction normalizedReaderPageGap(value) { return Number.isFinite(value) ? Math.max(0, Math.min(96, value)) : 0 }')
 const Chrome = subject('ReaderChrome', ['toggleSpreadLayout'])
 function frame(i, width, height) {
   const key = new core.ReaderUnitKey('test', 'work', 'unit')
@@ -42,8 +42,8 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`)
 test('split equal slots contain unequal pages and both actual outer edges remain reachable', () => {
   const v = viewport(), g = v.geometry()
   assert.equal(v.equalSlots(), true)
-  near(v.containedHeight(v.snapshot.frames[0]), 800)
-  near(v.containedHeight(v.snapshot.frames[1]), 300)
+  near(v.splitMeasure.containedHeight(v.viewportWidth, v.viewportHeight, 0), 800)
+  near(v.splitMeasure.containedHeight(v.viewportWidth, v.viewportHeight, 1), 300)
   near(g.contentWidth, 940); near(g.contentCenterX, 130)
   near(g.contentHeight, 800); near(g.nativeScale, 1000 / 300)
   const pan = new core.ReaderViewportTransform(2).pan(g, 10000, 10000)
@@ -56,7 +56,7 @@ test('split page gap reduces both slots and remains part of zoomable spread geom
   v.pageGap = 18
   near(v.effectivePageGap(), 18)
   near(v.equalSlotWidth(), 591)
-  near(v.containedHeight(v.snapshot.frames[1]), 295.5)
+  near(v.splitMeasure.containedHeight(v.viewportWidth, v.viewportHeight, 1), 295.5)
   const g = v.geometry()
   near(g.contentWidth, 944.5)
   near(g.contentCenterX, 127.75)
@@ -75,7 +75,7 @@ test('crop ratio and intrinsic height drive split contain/native bounds and clam
   const v = viewport()
   v.snapshot.frames[1].crop.region = () => ({ width: 0.25, height: 0.5 })
   const g = v.geometry()
-  near(v.containedHeight(v.snapshot.frames[1]), 600)
+  near(v.splitMeasure.containedHeight(v.viewportWidth, v.viewportHeight, 1), 600)
   near(g.contentWidth, 940); near(g.contentCenterX, 130); near(g.contentHeight, 800); near(g.nativeScale, 1.25)
   const zoom = new core.ReaderViewportTransform(2, 999, -999).constrained(g)
   near(zoom.x, 80); near(zoom.y, -400)
