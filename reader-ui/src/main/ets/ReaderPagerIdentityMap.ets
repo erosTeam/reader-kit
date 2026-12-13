@@ -19,6 +19,15 @@ export class ReaderPagerIdentityMap {
       return this.items
     }
     const previous = unit === this.unit ? this.items : []
+    if (previous.length === 0) {
+      // No old viewport can overlap a first catalog or a different work.
+      this.items = keys.map((key: string): ReaderPagerItemIdentity =>
+        new ReaderPagerItemIdentity(key, `viewport_${++this.serial}`))
+      this.selected = selected
+      this.topology = topology
+      this.unit = unit
+      return this.items
+    }
     const selectedBefore = previous[this.selected]
     const used: Set<string> = new Set<string>()
     const assigned: Map<string, string> = new Map<string, string>()

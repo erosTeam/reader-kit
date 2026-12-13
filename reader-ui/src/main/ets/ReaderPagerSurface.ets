@@ -87,13 +87,25 @@ class ReaderPagerRenderItem {
 
 /** Publish the keyed data synchronously before Swiper consumes a new index. */
 class ReaderPagerDataSource implements IDataSource {
+  // Swiper needs the complete identity list for insertion and regrouping.
+  // Only LazyForEach knows which pages actually need observable render data.
   private items: ReaderPagerRenderItem[] = []
+  private latest: ReaderPagedSnapshot = new ReaderPagedSnapshot()
   private identities: ReaderPagerItemIdentity[] = []
   private indexesByKey: Map<string, number> = new Map()
   private windowKeys: Set<string> = new Set()
   private listeners: DataChangeListener[] = []
-  totalCount(): number { return this.items.length }
-  getData(index: number): ReaderPagerRenderItem { return this.items[index] }
+  totalCount(): number { return this.identities.length }
+  getData(index: number): ReaderPagerRenderItem {
+    const identity = this.identities[index]
+    if (identity !== undefined && this.items[index] === undefined) {
+      const item = new ReaderPagerRenderItem(identity)
+      item.publish(this.latest, index)
+      this.items[index] = item
+      this.indexesByKey.set(identity.key, index)
+    }
+    return this.items[index]
+  }
   registerDataChangeListener(listener: DataChangeListener): void {
     if (!this.listeners.includes(listener)) this.listeners.push(listener)
   }
@@ -101,6 +113,7 @@ class ReaderPagerDataSource implements IDataSource {
     this.listeners = this.listeners.filter((value: DataChangeListener): boolean => value !== listener)
   }
   update(identities: ReaderPagerItemIdentity[], snapshot: ReaderPagedSnapshot): void {
+    this.latest = snapshot
     const windowKeys = new Set<string>(snapshot.pagerWindow.map((item: ReaderPagedItemSnapshot): string => item.key))
     const selectedKey = snapshot.pagerKeys[snapshot.pagerIndex]
     if (selectedKey !== undefined) windowKeys.add(selectedKey)
@@ -114,27 +127,36 @@ class ReaderPagerDataSource implements IDataSource {
       this.windowKeys = windowKeys
       return
     }
+    const old = this.identities
+    const previous: Map<string, ReaderPagerRenderItem> = new Map<string, ReaderPagerRenderItem>()
+    this.indexesByKey.forEach((index: number): void => {
+      const item = this.items[index]
+      previous.set(item.nativeKey, item)
+    })
     this.identities = identities
     this.windowKeys = windowKeys
+    this.items = []
     this.indexesByKey.clear()
-    const oldKeys = this.items.map((item: ReaderPagerRenderItem): string => item.nativeKey)
-    const previous: Map<string, ReaderPagerRenderItem> = new Map<string, ReaderPagerRenderItem>()
-    this.items.forEach((item: ReaderPagerRenderItem): void => { previous.set(item.nativeKey, item) })
-    const changed = identities.length !== this.items.length || identities.some(
-      (identity: ReaderPagerItemIdentity, index: number): boolean => this.items[index]?.nativeKey !== identity.nativeKey)
-    this.items = identities.map((identity: ReaderPagerItemIdentity, index: number): ReaderPagerRenderItem => {
-      const item = previous.get(identity.nativeKey) ?? new ReaderPagerRenderItem(identity)
-      if (item.key !== identity.key) item.key = identity.key
-      item.publish(snapshot, index)
-      this.indexesByKey.set(identity.key, index)
-      return item
-    })
-    // Reload compares stable keys and retains matching nodes. Ordinary image or
-    // selection updates only change observed fields, with no structural signal.
-    if (!changed) return
-    const start = oldKeys.length === 0 ? -1 : this.items.findIndex((item: ReaderPagerRenderItem): boolean => item.nativeKey === oldKeys[0])
-    const insertion = start >= 0 && this.items.length >= oldKeys.length && oldKeys.every(
-      (key: string, index: number): boolean => this.items[start + index]?.nativeKey === key)
+    // A retained native viewport must receive the new index and frames
+    // before a synchronous dataset callback can ask for it.
+    if (previous.size > 0) {
+      identities.forEach((identity: ReaderPagerItemIdentity, index: number): void => {
+        const item = previous.get(identity.nativeKey)
+        if (item === undefined) return
+        if (item.key !== identity.key) item.key = identity.key
+        item.publish(snapshot, index)
+        this.items[index] = item
+        this.indexesByKey.set(identity.key, index)
+      })
+    }
+    // Compare all keys, including pages never requested by the native list.
+    if (identities.length === old.length && old.every((item: ReaderPagerItemIdentity, index: number): boolean =>
+      identities[index].nativeKey === item.nativeKey)) return
+    const start = old.length === 0 ? -1 : identities.findIndex((item: ReaderPagerItemIdentity): boolean =>
+      item.nativeKey === old[0].nativeKey)
+    const insertion = start >= 0 && identities.length >= start + old.length &&
+      old.every((item: ReaderPagerItemIdentity, index: number): boolean =>
+        identities[start + index].nativeKey === item.nativeKey)
     // A whole chapter is one dataset insertion, not many independent adds.
     // Swiper's visible-position owner must receive the complete count at once.
     // ArkUI forbids mixing onDatasetChange with the legacy callbacks, including
@@ -142,8 +164,8 @@ class ReaderPagerDataSource implements IDataSource {
     const operations: DataOperation[] = []
     if (insertion) {
       if (start > 0) operations.push({ type: DataOperationType.ADD, index: 0, count: start })
-      const tail = this.items.length - start - oldKeys.length
-      if (tail > 0) operations.push({ type: DataOperationType.ADD, index: start + oldKeys.length, count: tail })
+      const tail = identities.length - start - old.length
+      if (tail > 0) operations.push({ type: DataOperationType.ADD, index: start + old.length, count: tail })
     } else operations.push({ type: DataOperationType.RELOAD })
     this.listeners.forEach((listener: DataChangeListener): void => listener.onDatasetChange(operations))
   }

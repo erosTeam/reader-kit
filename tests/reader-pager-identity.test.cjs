@@ -40,9 +40,11 @@ test('native datasource publishes a matching map before reload and retains obser
  const names=['ReaderPagerRenderItem','ReaderPagerDataSource']
  const classes=names.map(name=>tree.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.getText(tree)===name).getText(tree)).join('\n')
  const out={}
+ let materialized=0
+ const observe=C=>class extends C { constructor(...args){ super(...args); materialized++ } }
  const { ReaderPagedSnapshot } = require('./load-core.cjs')('ReaderPagedSession')
  const { ReaderDisplayPolicy } = require('./load-core.cjs')('ReaderDisplayMap')
- vm.runInNewContext(ts.transpileModule(classes+'\nexports.Source=ReaderPagerDataSource', {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,experimentalDecorators:true}}).outputText,{exports:out,ReaderPagedSnapshot,sameSettledOriginal:(a,b)=>a===b,ObservedV2:c=>c,Trace:()=>undefined,DataOperationType:{ADD:'add',RELOAD:'reload'}})
+ vm.runInNewContext(ts.transpileModule(classes+'\nexports.Source=ReaderPagerDataSource', {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,experimentalDecorators:true}}).outputText,{exports:out,ReaderPagedSnapshot,sameSettledOriginal:(a,b)=>a===b,ObservedV2:observe,Trace:()=>undefined,DataOperationType:{ADD:'add',RELOAD:'reload'}})
  const ids=new exports_.ReaderPagerIdentityMap(), ds=new out.Source()
  let reloads=0, expectedIndex=244, expectedKey='244:whole'
  const listener={onDatasetChange(operations){assert.equal(operations.length,1);assert.equal(operations[0].type,'reload');reloads++;assert.equal(ds.getData(expectedIndex).key,expectedKey);assert.equal(ds.getData(expectedIndex).snapshot.displayIndex,expectedIndex)}}
@@ -51,6 +53,8 @@ test('native datasource publishes a matching map before reload and retains obser
  const first=snapshot(244,singles(300))
  ds.update(ids.update(singles(300),244,1,'a'),first)
  const selected=ds.getData(244)
+ assert.equal(ds.totalCount(),300)
+ assert.equal(materialized,1,'a synchronous native request creates only its own render data')
  expectedIndex=122;expectedKey='244:whole+245:whole'
  ds.update(ids.update(spreads(300),122,2,'a'),snapshot(122,spreads(300)))
  assert.equal(ds.getData(122),selected)
@@ -79,6 +83,15 @@ test('native datasource publishes a matching map before reload and retains obser
  assert.deepEqual(batches,[[{type:'add',index:0,count:12},{type:'add',index:312,count:2}]])
  ds.update(ids.update(keys,258,3,'a'),snapshot(258,keys,{displayIndex:246,frames:['updated']}))
  assert.equal(batches.length,1,'image updates do not publish another structural event')
+ // An image can arrive before the first native request for a distant page.
+ const far=keys.length-1, frame={slotId:19,part:{fragment:'whole'}}
+ ds.update(ids.update(keys,far,3,'a'),snapshot(far,keys,{pagerWindow:[{key:keys[far],frames:[frame]}]}))
+ const destination=ds.getData(far)
+ assert.equal(destination.snapshot.frames[0],frame)
+ assert.equal(destination.selected,true)
+ assert.equal(beforeInsert.selected,false)
+ assert.equal(ds.getData(far),destination)
+ assert.equal(batches.length,1)
 })
 
 
