@@ -548,13 +548,39 @@ export struct ReaderPagedViewport {
     return this.totalRatio()
   }
 
+  // Whole images must resize inside the system rotation transaction. The
+  // viewport props arrive later and are only suitable for gesture bounds.
+  @Computed
+  private get measuredPageRatio(): number | undefined {
+    if (this.imageScaleType <= 1 || this.recovering) return undefined
+    if (this.joinedRatio !== undefined) return this.joinedRatio
+    return this.fitWholePageInViewport() &&
+      readerPagedFrameAspectRatio(this.snapshot.frames[0], this.snapshot.policy) > 0 ? this.totalRatio() : undefined
+  }
+
+  @Computed
+  private get rowTransform(): ReaderViewportTransform {
+    const zoom = this.zoomState
+    if (this.measuredPageRatio === undefined) {
+      return new ReaderViewportTransform(this.pageScale * zoom.scale, zoom.x, zoom.y)
+    }
+    const start = this.pageStart()
+    return new ReaderViewportTransform(zoom.scale, zoom.x - start.x, zoom.y - start.y)
+  }
+
   private entryRatiosReady(): boolean {
     return ReaderEntryGeometryGate.ready(this.snapshot.frames)
   }
 
   build() {
     Stack() {
-      ReaderOriginalBounds({ ratio: this.joinedRatio }) {
+      ReaderOriginalBounds({
+        ratio: this.measuredPageRatio ?? this.joinedRatio,
+        scaleMode: this.measuredPageRatio === undefined ? 1 : this.imageScaleType,
+        start: this.zoomStart, rtl: this.snapshot.policy.direction === 'rtl',
+        vertical: this.snapshot.policy.pagingAxis === 'vertical',
+        sourceHeight: this.imageScaleType === 5 ? this.pageGeometry.contentHeight : 0
+      }) {
         Row({ space: this.effectivePageGap() }) {
           ForEach(this.snapshot.frames, (frame: ReaderPagedFrame) => {
             // Resolve the current frame by key on same-key updates. Each child
@@ -601,8 +627,8 @@ export struct ReaderPagedViewport {
         .aspectRatio(this.joinedRatio)
         .width(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportWidth : this.frameHeight() * this.totalRatio())
         .height(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportHeight : this.frameHeight())
-        .scale({ x: this.pageScale * this.zoomState.scale, y: this.pageScale * this.zoomState.scale })
-        .translate({ x: this.zoomState.x, y: this.zoomState.y })
+        .scale({ x: this.rowTransform.scale, y: this.rowTransform.scale })
+        .translate({ x: this.rowTransform.x, y: this.rowTransform.y })
         .id(this.selected ? 'rkit-paged-content' : `rkit-cached-content-${this.snapshot.displayIndex}`)
       }
       if (this.snapshot.phase === 'catalog' && this.snapshot.frames.length === 0) {
@@ -962,17 +988,37 @@ class ReaderImageDecodeModifier extends ReaderImageColorModifier {
 @ComponentV2
 struct ReaderOriginalBounds {
   @Param ratio: number | undefined = undefined
+  @Param scaleMode: number = 1
+  @Param start: number = 1
+  @Param rtl: boolean = false
+  @Param vertical: boolean = false
+  @Param sourceHeight: number = 0
+  private left: number = 0
+  private top: number = 0
   @BuilderParam content: () => void
 
   onMeasureSize(_self: GeometryInfo, children: Measurable[], constraints: ConstraintSizeOptions): SizeResult {
+    this.left = 0
+    this.top = 0
     if (this.ratio === undefined) return children[0].measure(constraints)
     const height = Math.min(Number(constraints.maxHeight), Number(constraints.maxWidth) / this.ratio)
     const width = height * this.ratio
+    if (this.scaleMode > 1 && height > 0) {
+      const viewport = new ReaderViewportGeometry(Number(constraints.maxWidth), Number(constraints.maxHeight), width, height)
+      // sourceHeight is already converted from source pixels to vp.
+      const page = viewport.scaledPage(this.scaleMode, 1, this.sourceHeight / height)
+      const anchor = page.pageStart(this.start, this.rtl, this.vertical)
+      const size = children[0].measure({ minWidth: page.contentWidth, maxWidth: page.contentWidth,
+        minHeight: page.contentHeight, maxHeight: page.contentHeight })
+      this.left = (page.width - size.width) / 2 + anchor.x
+      this.top = (page.height - size.height) / 2 + anchor.y
+      return { width: page.width, height: page.height }
+    }
     return children[0].measure({ minWidth: width, maxWidth: width, minHeight: height, maxHeight: height })
   }
 
   onPlaceChildren(_self: GeometryInfo, children: Layoutable[], _constraints: ConstraintSizeOptions): void {
-    children[0].layout({ x: 0, y: 0 })
+    children[0].layout({ x: this.left, y: this.top })
   }
 
   build() { this.content() }
