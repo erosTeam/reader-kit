@@ -2,13 +2,16 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm')
 const ts = require('/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor/node_modules/typescript')
-function method(file, owner, name) {
+function method(file, owner, ...names) {
   const source = fs.readFileSync(path.join(__dirname, '../reader-ui/src/main/ets', file + '.ets'), 'utf8').replace(/\bstruct /g, 'class ')
   const tree = ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest, true)
   const cls = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === owner)
-  const member = cls.members.find(n => n.name?.getText(tree) === name).getText(tree)
+  const member = names.map(name => cls.members.find(n => n.name?.getText(tree) === name).getText(tree)).join('\n')
+  const defaults = tree.statements.filter(s => ts.isVariableStatement(s) &&
+    s.declarationList.declarations[0].name.getText(tree) === 'READER_CONTINUOUS_DEFAULT_TURN_DISTANCE')
+    .map(s => s.getText(tree)).join('\n')
   const exports = {}
-  vm.runInNewContext(ts.transpileModule(`export class Host { ${member} }`, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports })
+  vm.runInNewContext(ts.transpileModule(`${defaults}\nexport class Host { ${member} }`, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports })
   return new exports.Host()
 }
 function surface(layout = 'single', direction = 'ltr') {
@@ -65,12 +68,13 @@ test('stable paged zoom preserves menu and existing navigation; resolver cannot 
   }
 })
 function list() {
-  const h = method('ReaderContinuousSurface', 'ReaderContinuousList', 'imageTap'), calls = [], scrolls = []
-  h.moveViewport = method('ReaderContinuousSurface', 'ReaderContinuousList', 'moveViewport').moveViewport
+  const h = method('ReaderContinuousSurface', 'ReaderContinuousList', 'imageTap', 'moveViewport',
+    'horizontal', 'rtl', 'scrollOffset', 'viewportTurnDistance', 'viewportExtent')
+  const calls = [], scrolls = []
   Object.assign(h, { active: true, fullyVisible: true, lockedKey: '', createdRevision: 2,
     viewHeight: 600, releasePosition() {}, source: { totalCount: () => 1 },
     requestBoundary: intent => h.onBoundary(intent, 2, 3),
-    snapshot: { phase: 'ready', topologyRevision: 2, navigationRevision: 3, forItem: () => ({ frames: [{ asset: { phase: 'displayed' } }] }) },
+    snapshot: { policy: { continuousAxis: 'vertical' }, phase: 'ready', topologyRevision: 2, navigationRevision: 3, forItem: () => ({ frames: [{ asset: { phase: 'displayed' } }] }) },
     getUIContext: () => ({ px2vp: x => x / 2, getComponentUtils: () => ({ getRectangleById: () => ({ windowOffset: { x: 100, y: 200 }, size: { width: 800, height: 1200 } }) }) }),
     onTap: (x, y) => { calls.push([x, y]); return 'next' }, scroller: { currentOffset: () => ({yOffset: 100}), isAtEnd: () => false, scrollBy: (x, y) => scrolls.push([x, y]) } })
   return { h, calls, scrolls }

@@ -20,6 +20,11 @@ function methods(file, clsName, names) {
   const source = read(file).replace(/\bstruct /g, 'class ')
   const ast = ts.createSourceFile('test.ts', source, ts.ScriptTarget.Latest, true)
   const cls = ast.statements.find(s => ts.isClassDeclaration(s) && s.name.text === clsName)
+  // The List now resolves native rects, measured sizes and offsets in the reading axis.
+  if (clsName === 'ReaderContinuousList') {
+    names = [...new Set([...names, 'horizontal', 'rtl', 'scrollOffset', 'itemStart', 'itemExtent',
+      'viewportExtent', 'webtoonImageWidth', 'imageWidth', 'imageHeight', 'imageExtent'])]
+  }
   return names.map(name => cls.members.find(m => m.name?.getText(ast) === name).getText(ast)).join('\n')
 }
 function fixture(width = 400, height = 2400) {
@@ -52,11 +57,11 @@ function listFixture(ListType = List) {
     active: true, disposed: false, pendingPosition: false, positionInFlight: false, moving: false,
     positionTarget: -1, positionX: 0.5, positionY: 0, rowGeometry: new Map(), geometryRevision: 0, positionEpoch: 1, viewWidth: 400, viewHeight: 800, positionTimer: 0, measureTimer: 0,
     lockedKey: '', lockedIdentity: '', zoomedKey: '', zoomedIdentity: '', cropRegions: new Map(), lastNavigation: f.state.navigationRevision,
-    imageHeight: () => 2400, scheduleMeasure() {},
+    appliedWebtoonWidthRatio: 1, widthAnchorInset: null, scheduleMeasure() {},
     displayedRows: new Map(), updateListOptions() {}, updateRowPresentations() {},
-    scroller: { scrollToIndex() {} }, getUIContext: () => ({ postFrameCallback: value => frames.push(value.action) }),
+    scroller: { scrollToIndex() {} }, getUIContext: () => ({ postFrameCallback: value => frames.push(value.action), px2vp: x => x, vp2px: x => x }),
   })
-  f.state.continuousCrop = () => ({ top: 0, bottom: 0 })
+  f.state.continuousCrop = () => ({ top: 0, bottom: 0, left: 0, right: 0 })
   return { ...f, list, frames }
 }
 test('completed positioning token binds current row, revisions, slot and both asset epochs', () => {
@@ -81,7 +86,7 @@ test('disappearance invalidates pending token and cancels the hidden entry', () 
 test('metadata refinement during seek rejects old offset and positions again before granting a token', () => {
   const f = listFixture(), offsets = []; let height = 100
   f.state.kind = 'original'; f.state.anchor = { y: 0.5 }
-  f.list.imageHeight = () => height
+  f.list.imageExtent = () => height
   f.list.scroller.scrollToIndex = (_index, _animate, _align, options) => offsets.push(options.extraOffset)
   f.list.pendingPosition = true; f.list.schedulePosition()
   // A short native reader row allocates the actual image height with no inset.
@@ -343,7 +348,7 @@ test('initial neighbor waits for the real measured anchor, and a failed anchor r
     { './ReaderEntryTransition': entry })
   const f = listFixture()
   f.list.entryAnchorKey = 'selected'
-  f.list.getUIContext = () => ({ vp2px: value => value * 3.25 })
+  f.list.getUIContext = () => ({ vp2px: value => value * 3.25, px2vp: value => value / 3.25 })
   f.state.window = [{ key: 'selected', frames: [f.frame] }]
   const original = f.frame.asset.page
   const neighbor = fixture().frame
@@ -571,7 +576,7 @@ test('an inertial landing in the reserved previous chapter keeps the bottom seam
   assert.equal(f.list.continuationAnchorKey, 'previous-end')
   assert.equal(f.list.continuationAnchorEdge, 800)
   f.list.measureTimer = 0
-  f.list.imageHeight = () => 300
+  f.list.imageExtent = () => 300
   f.list.scroller.scrollToIndex = (index, _animate, _align, options) => offsets.push([index, options.extraOffset])
   f.state.continuousPredecessorKey = ''
   f.state.displayKeys = ['previous-first', 'previous-end', 'other', 'selected']
@@ -595,7 +600,7 @@ test('opening and closing a host sheet preserves explicit continuous page select
   f.list.scroller.getItemIndex = (_x, y) => y <= 1 ? 0 : 1
   f.list.scroller.getItemRect = index => index === 1
     ? { y: 200, height: 600 } : { y: -1600, height: 1800 }
-  f.list.imageHeight = index => f.list.scroller.getItemRect(index).height
+  f.list.imageExtent = index => f.list.scroller.getItemRect(index).height
   f.list.pendingPosition = true
   f.list.schedulePosition(); f.frames.shift()(); f.list.positionTimer = 0
   assert.equal(observed.at(-1), 1)
@@ -638,6 +643,7 @@ function continuousCellBinding() {
       project(key) {
         const row = this.rowPresentation(key)
         this.updateRowPresentations()
+        this.lastRow = row
         return ${binding}
       }
     }`, {}, { readerPolicyRotatesPage: core.readerPolicyRotatesPage,
@@ -665,6 +671,20 @@ function copyContinuousCellState(previous) {
     })))
   return next
 }
+// Horizontal reading (1af4d38) replaced fixed '100%' width. Keep b32b218's height across retry.
+// Verify the actual dimensions supplied to the cell on both sides of a retry.
+test('terminal continuous rows retain their allocated size through failure and retry', () => {
+  const bound = continuousCellBinding()
+  bound.snapshot = continuousCellState()
+  for (const phase of ['displayed', 'failed', 'loading', 'suppressed', 'displayed']) {
+    bound.snapshot = copyContinuousCellState(bound.snapshot)
+    bound.snapshot.window[0].frames[0].asset.phase = phase
+    assert.equal(bound.project('selected').frames[0].asset.phase, phase)
+    assert.equal(bound.lastRow.width, 400)
+    assert.equal(bound.lastRow.height, 800)
+  }
+})
+
 test('an unrelated selection snapshot preserves the settled original Cell input reference', () => {
   const bound = continuousCellBinding(); bound.snapshot = continuousCellState()
   const original = bound.project('selected')
@@ -758,7 +778,7 @@ test('webtoon observed position follows measured page ends, including a short la
     'ReaderContinuousList', ['measuredPosition'])} }`).Visible
   const value = new Visible()
   const rects = [{ y: -400, height: 600 }, { y: 200, height: 600 }]
-  Object.assign(value, { viewHeight: 800, leadingCatalogRows: 0, imageHeight: index => rects[index].height,
+  Object.assign(value, { snapshot: new core.ReaderPagedSnapshot(), viewHeight: 800, leadingCatalogRows: 0, imageHeight: index => rects[index].height,
     scroller: { getItemRect: index => rects[index] } })
   assert.equal(value.measuredPosition(0, 1), 1, 'the last page actually fits, even while the preceding page peeks above it')
   value.imageHeight = index => rects[index].height + 0.25
