@@ -601,6 +601,10 @@ export struct ReaderPagedViewport {
       zoom.y - start.y - (this.restingPan?.y ?? 0))
   }
 
+  private contentId(): string {
+    return this.selected ? 'rkit-paged-content' : `rkit-cached-content-${this.snapshot.displayIndex}`
+  }
+
   private entryRatiosReady(): boolean {
     return ReaderEntryGeometryGate.ready(this.snapshot.frames)
   }
@@ -608,7 +612,7 @@ export struct ReaderPagedViewport {
   build() {
     Stack() {
       ReaderOriginalBounds({
-        ratio: this.measuredPageRatio ?? this.joinedRatio, restingPan: this.restingPan,
+        ratio: this.measuredPageRatio ?? this.joinedRatio, restingPan: this.restingPan, contentId: this.contentId(),
         scaleMode: this.measuredPageRatio === undefined ? 1 : this.imageScaleType,
         start: this.zoomStart, rtl: this.snapshot.policy.direction === 'rtl',
         vertical: this.snapshot.policy.pagingAxis === 'vertical',
@@ -664,7 +668,7 @@ export struct ReaderPagedViewport {
         .height(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportHeight : this.frameHeight())
         .scale({ x: this.rowTransform.scale, y: this.rowTransform.scale })
         .translate({ x: this.rowTransform.x, y: this.rowTransform.y })
-        .id(this.selected ? 'rkit-paged-content' : `rkit-cached-content-${this.snapshot.displayIndex}`)
+        .id(this.contentId())
       }
       if (this.snapshot.phase === 'catalog' && this.snapshot.frames.length === 0) {
         ReaderLoadingStage({ label: $r('app.string.rkit_loading_resolving'), loadingInk: this.loadingInk })
@@ -1023,6 +1027,7 @@ class ReaderImageDecodeModifier extends ReaderImageColorModifier {
 @ComponentV2
 struct ReaderOriginalBounds {
   @Param ratio: number | undefined = undefined
+  @Param contentId: string = ''
   @Param restingPan: ReaderRestingPan | undefined = undefined
   @Param scaleMode: number = 1
   @Param start: number = 1
@@ -1032,9 +1037,11 @@ struct ReaderOriginalBounds {
   private left: number = 0
   private top: number = 0
 
-  @Monitor('restingPan')
-  onPanSettled(): void {
-    this.getUIContext().getFrameNodeById('rkit-paged-content')?.setNeedsLayout()
+  // A decoded ratio or a new setting can arrive after the first measure,
+  // including on a cached page. The viewport size need not change then.
+  @Monitor('restingPan', 'scaleMode', 'ratio', 'sourceHeight', 'start', 'rtl', 'vertical')
+  onPageLayoutChanged(): void {
+    if (this.contentId.length > 0) this.getUIContext().getFrameNodeById(this.contentId)?.setNeedsLayout()
   }
   @BuilderParam content: () => void
 
