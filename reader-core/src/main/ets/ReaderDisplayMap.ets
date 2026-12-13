@@ -6,6 +6,10 @@ export type ReaderLayout = 'single' | 'spread' | 'continuous'
 export type ReaderPagingAxis = 'horizontal' | 'vertical'
 export type ReaderSpreadLayout = 'joined' | 'split'
 
+const WHOLE_END = encodeURIComponent(',"whole"]')
+const LEFT_END = encodeURIComponent(',"left"]')
+const RIGHT_END = encodeURIComponent(',"right"]')
+
 /** Runtime layout policy, not a new preference store or host enum mapping. */
 export class ReaderDisplayPolicy {
   layout: ReaderLayout = 'single'
@@ -158,6 +162,9 @@ export class ReaderDisplayMap {
   private readonly metadata: Map<number, ReaderPage> = new Map()
   private readonly pageIndexes: Map<string, number> = new Map()
   private readonly items: ReaderDisplayItem[] = []
+  private readonly direct: boolean
+  private readonly directPrefixKeys: Map<number, string> = new Map()
+  private pagerPrefix: string = ''
 
   constructor(unit: ReaderUnit, pages: ReaderPage[], policy: ReaderDisplayPolicy = new ReaderDisplayPolicy(),
     stablePrefix: ReaderDisplayItem[] = [], singlePages: Set<number> = new Set<number>(),
@@ -179,17 +186,46 @@ export class ReaderDisplayMap {
       this.metadata.set(page.sourceIndex, page.copy())
       this.pageIndexes.set(page.key, page.sourceIndex)
     })
-    this.build(stablePrefix, singlePages, seenPairs)
+    // A whole page maps to its own index in both directions. Keep metadata
+    // sparse. updatePage requests a rebuild when a newly known page must split.
+    this.direct = this.policy.layout !== 'spread' && (!this.policy.splitWidePages ||
+      !pages.some((page: ReaderPage): boolean => this.shouldSplit(page.sourceIndex)))
+    if (this.direct) {
+      // prefixThrough freezes grouping-time identities, whereas item() and
+      // painting must see any later replacement of page metadata.
+      pages.forEach((page: ReaderPage): void => { this.directPrefixKeys.set(page.sourceIndex, page.key) })
+    } else this.build(stablePrefix, singlePages, seenPairs)
   }
 
-  count(): number { return this.items.length }
+  count(): number { return this.direct ? this.unit.pageCount : this.items.length }
+
+  /** Render identity ignores mutable page metadata. Keep item() detached for callers that need parts. */
+  itemKey(index: number, scoped: boolean = false): string {
+    if (!Number.isInteger(index) || index < 0 || index >= this.count()) return ''
+    if (scoped && this.pagerPrefix.length === 0) {
+      const key = this.unit.key
+      // Same URI-encoded JSON tuple per part as before, with a literal '+' between parts.
+      this.pagerPrefix = encodeURIComponent(JSON.stringify([key.scope, key.work, key.unit]).slice(0, -1) + ',')
+    }
+    if (this.direct) return this.partKey(index, 'whole', scoped)
+    return this.items[index].parts.map((part: ReaderDisplayPart): string =>
+      this.partKey(part.sourceIndex, part.fragment, scoped)).join('+')
+  }
+
+  private partKey(index: number, fragment: ReaderFragment, scoped: boolean): string {
+    if (!scoped) return String(index) + ':' + fragment
+    const suffix = fragment === 'whole' ? WHOLE_END : (fragment === 'left' ? LEFT_END : RIGHT_END)
+    return this.pagerPrefix + index + suffix
+  }
 
   /** Keep displayed groups stable when later metadata changes upcoming pairs. */
   prefixThrough(sourceIndex: number): ReaderDisplayItem[] {
     const prefix: ReaderDisplayItem[] = []
-    for (const item of this.items) {
-      if (item.parts[0].sourceIndex > sourceIndex) break
-      prefix.push(item.copy())
+    for (let i = 0; i < this.count(); i++) {
+      if ((this.direct ? i : this.items[i].parts[0].sourceIndex) > sourceIndex) break
+      prefix.push(this.direct
+        ? new ReaderDisplayItem([new ReaderDisplayPart(this.unit.key, this.directPrefixKeys.get(i) ?? null, i)])
+        : this.items[i].copy())
     }
     return prefix
   }
@@ -200,7 +236,8 @@ export class ReaderDisplayMap {
   }
 
   item(index: number): ReaderDisplayItem | null {
-    if (!Number.isInteger(index) || index < 0 || index >= this.items.length) return null
+    if (!Number.isInteger(index) || index < 0 || index >= this.count()) return null
+    if (this.direct) return new ReaderDisplayItem([this.part(index)])
     const value = this.items[index].copy()
     value.parts.forEach((part: ReaderDisplayPart): void => {
       part.pageKey = this.metadata.get(part.sourceIndex)?.key ?? null
@@ -209,13 +246,16 @@ export class ReaderDisplayMap {
   }
 
   hasPart(index: number, sourceIndex: number, fragment: ReaderFragment): boolean {
+    if (this.direct) return Number.isInteger(index) && index >= 0 && index < this.count() &&
+      index === sourceIndex && fragment === 'whole'
     return this.items[index]?.parts.some((part: ReaderDisplayPart): boolean =>
       part.sourceIndex === sourceIndex && part.fragment === fragment) === true
   }
 
   /** Detached parts for paint, in visual order, with current source identities. */
   visualPartsAt(index: number, direction: ReaderDirection): ReaderDisplayPart[] {
-    if (!Number.isInteger(index) || index < 0 || index >= this.items.length) return []
+    if (!Number.isInteger(index) || index < 0 || index >= this.count()) return []
+    if (this.direct) return [this.part(index)]
     const parts = this.items[index].visualParts(direction)
     parts.forEach((part: ReaderDisplayPart): void => {
       part.pageKey = this.metadata.get(part.sourceIndex)?.key ?? null
@@ -247,13 +287,13 @@ export class ReaderDisplayMap {
 
   /** Logical next/previous stays the same in RTL and never crosses a unit. */
   neighbor(index: number, direction: 'next' | 'previous'): number | null {
-    if (!Number.isInteger(index) || index < 0 || index >= this.items.length) return null
+    if (!Number.isInteger(index) || index < 0 || index >= this.count()) return null
     const target = index + (direction === 'next' ? 1 : -1)
-    return target >= 0 && target < this.items.length ? target : null
+    return target >= 0 && target < this.count() ? target : null
   }
 
   isLastDisplayItem(index: number): boolean {
-    return this.items.length > 0 && index === this.items.length - 1
+    return this.count() > 0 && index === this.count() - 1
   }
 
   private part(index: number, fragment: ReaderFragment = 'whole'): ReaderDisplayPart {
@@ -350,7 +390,7 @@ export class ReaderDisplayMap {
   /** Missing stable identities do not silently become another page at the old index. */
   resolve(anchor: ReaderReadingAnchor, allowIndexFallback: boolean = false): ReaderAnchorResolution {
     if (!anchor.unit.equals(this.unit.key)) return new ReaderAnchorResolution('wrong-unit')
-    if (this.items.length === 0) return new ReaderAnchorResolution('empty')
+    if (this.count() === 0) return new ReaderAnchorResolution('empty')
     let index = anchor.pageKey === null ? undefined : this.pageIndexes.get(anchor.pageKey)
     let match: ReaderAnchorMatch = 'page-key'
     if (index === undefined) {
@@ -367,10 +407,10 @@ export class ReaderDisplayMap {
       preferred = anchor.x === 0.5 ? (this.policy.direction === 'rtl' ? 'right' : 'left') :
         (anchor.x < 0.5 ? 'left' : 'right')
     }
-    for (let displayIndex = 0; displayIndex < this.items.length; displayIndex += 1) {
-      const item = this.items[displayIndex]
-      for (let partIndex = 0; partIndex < item.parts.length; partIndex += 1) {
-        const part = item.parts[partIndex]
+    for (let displayIndex = this.direct ? index : 0; displayIndex < this.count(); displayIndex += 1) {
+      const parts = this.direct ? [this.part(displayIndex)] : this.items[displayIndex].parts
+      for (let partIndex = 0; partIndex < parts.length; partIndex += 1) {
+        const part = parts[partIndex]
         if (part.sourceIndex !== index || (part.fragment !== 'whole' && part.fragment !== preferred)) continue
         const result = new ReaderAnchorResolution(match)
         result.displayIndex = displayIndex

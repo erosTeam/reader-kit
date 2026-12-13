@@ -265,3 +265,28 @@ test('invalid metadata is rejected; empty units and invalid UI indexes never poi
     assert.equal(map.neighbor(index, 'next'), null)
   }
 })
+
+test('whole, split and paired identities survive escaped unit keys and late metadata', () => {
+  const owner = new ReaderUnitKey('a+/%', '书,"]', '章🦊\\')
+  const book = unit(3, owner)
+  const first = page(1, 'v1', 800, 1200, owner)
+  const wide = page(2, 'wide', 2400, 900, owner)
+  const options = policy({ layout: 'single', direction: 'rtl', splitWidePages: true })
+  const map = new ReaderDisplayMap(book, [first], options)
+  const updated = page(1, 'v2', 800, 1400, owner)
+  assert.equal(map.updatePage(updated), true)
+  assert.equal(map.item(1).parts[0].pageKey, 'v2')
+  assert.equal(map.prefixThrough(1)[1].parts[0].pageKey, 'v1')
+  assert.equal(map.updatePage(wide), false)
+  const split = new ReaderDisplayMap(book, [updated, wide], options)
+  assert.equal(split.count(), 4)
+  for (const layout of [map, split, new ReaderDisplayMap(book, [], policy({ layout: 'spread' }))]) {
+    for (let index = 0; index < layout.count(); index++) {
+      const parts = layout.item(index).parts
+      const encoded = parts.map(p =>
+        encodeURIComponent(JSON.stringify([owner.scope, owner.work, owner.unit, p.sourceIndex, p.fragment])))
+      assert.equal(layout.itemKey(index, true), encoded.join('+'))
+      assert.equal(layout.itemKey(index), parts.map(p => p.sourceIndex + ':' + p.fragment).join('+'))
+    }
+  }
+})

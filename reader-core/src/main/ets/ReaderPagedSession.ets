@@ -301,6 +301,7 @@ class ReaderWindowUnit {
   processing: ReaderProcessingCoordinator
   map: ReaderDisplayMap | null = null
   continuousLastRowKey: string = ''
+  continuousOffset: number = -1
   automaticFrozenThrough: number = -1
   automaticDirtyFrom: number = -1
   automaticSinglePages: Set<number> = new Set<number>()
@@ -310,18 +311,22 @@ class ReaderWindowUnit {
   }
 }
 
+function readerContinuousRowPrefix(unit: ReaderUnitKey): string {
+  return JSON.stringify([unit.scope, unit.work, unit.unit]).slice(0, -1) + ','
+}
+
 function readerContinuousRowKey(unit: ReaderUnitKey, index: number): string {
-  return JSON.stringify([unit.scope, unit.work, unit.unit, index])
+  return readerContinuousRowPrefix(unit) + index + ']'
 }
 
 class ReaderContinuousRow {
   context: ReaderWindowUnit
   index: number
   key: string
-  constructor(context: ReaderWindowUnit, index: number) {
+  constructor(context: ReaderWindowUnit, index: number, prefix: string) {
     this.context = context; this.index = index
     this.key = index === context.unit.pageCount - 1 && context.continuousLastRowKey.length > 0
-      ? context.continuousLastRowKey : readerContinuousRowKey(context.unit.key, index)
+      ? context.continuousLastRowKey : prefix + index + ']'
   }
 }
 
@@ -332,9 +337,7 @@ class ReaderPagerRow {
   key: string
   constructor(context: ReaderWindowUnit, index: number) {
     this.context = context; this.index = index
-    const unit = context.unit.key
-    this.key = (context.map?.item(index)?.parts ?? []).map((part: ReaderDisplayPart): string =>
-      encodeURIComponent(JSON.stringify([unit.scope, unit.work, unit.unit, part.sourceIndex, part.fragment]))).join('+')
+    this.key = context.map?.itemKey(index, true) ?? ''
   }
 }
 
@@ -370,7 +373,10 @@ export class ReaderPagedSession {
   private slots: ReaderPageSlot[] = []
   private windowUnits: ReaderWindowUnit[] = []
   private continuousRows: ReaderContinuousRow[] = []
+  private continuousRecords: Array<ReaderPage | null> = []
   private pagerRows: ReaderPagerRow[] = []
+  private pagerKeys: string[] = []
+  private pagerOffset: number = 0
   private continuousProcessingUnits: ReaderWindowUnit[] = []
   private continuousCatalogTasks: Map<string, ReaderContinuousCatalogTask> = new Map()
   private continuousCatalogCancellation: ReaderCancellation = new ReaderCancellation()
@@ -761,8 +767,7 @@ export class ReaderPagedSession {
       })
     }
     value.continuousIndex = this.continuousSelectedIndex()
-    value.captureContinuousPageRecords(this.continuousRows.map((row: ReaderContinuousRow): ReaderPage | null =>
-      row.context.pages.get(row.index) ?? null))
+    value.captureContinuousPageRecords(this.continuousRecords.slice())
     // New image assets emit snapshots while the List is moving. Uncropped
     // rows already have zero insets, so the default path needs no crop array.
     if (this.cropEnabled && !this.cropPresentationDeferred && this.state.kind === 'original') {
@@ -785,7 +790,8 @@ export class ReaderPagedSession {
         new ReaderPagedItemSnapshot(this.displayKeys[index], index, this.framesAt(index)))
     } else {
       value.pagerIndex = this.pagerSelectedIndex()
-      value.pagerKeys = this.pagerRows.map((row: ReaderPagerRow): string => row.key)
+      // A snapshot owns its arrays even when no topology change has occurred.
+      value.pagerKeys = this.pagerKeys.slice()
       // The chapter and native-window views use different indexes but the same
       // pixel state. Project each row once per publication.
       value.pagerWindow = this.resourceWindowIndexes.map((index: number): ReaderPagedItemSnapshot =>
@@ -912,8 +918,7 @@ export class ReaderPagedSession {
     if (this.disposed || !this.active || this.state.phase !== 'ready' || this.map === null ||
       this.state.policy.layout === 'continuous' || topology !== this.topologyRevision ||
       navigation !== this.navigationRevision || !Number.isSafeInteger(index) || index < 0 || index >= this.map.count()) return false
-    const native = this.pagerRows.findIndex((row: ReaderPagerRow): boolean =>
-      row.context.unit.key.equals(this.state.unit!.key) && row.index === index)
+    const native = this.pagerIndexOf(index)
     return this.preparePagerTarget(native, topology, navigation)
   }
 
@@ -1242,7 +1247,7 @@ export class ReaderPagedSession {
     const previous = this.pages.get(page.sourceIndex)
     const value = page.copy()
     if (value.bodySourceReady) value.bodySourceFailed = false
-    this.pages.set(page.sourceIndex, value)
+    this.storePage(this.pages, value)
     if (previous === undefined) this.rebuild()
     else this.emit()
   }
@@ -1652,28 +1657,21 @@ export class ReaderPagedSession {
       this.resolvePosition()
       return
     }
-    const keys: string[] = []
-    for (let index = 0; index < this.map.count(); index++) {
-      keys.push((this.map.item(index)?.parts ?? []).map((part: ReaderDisplayPart) =>
-        `${part.sourceIndex}:${part.fragment}`).join('+'))
-    }
     const pagingAxis = this.state.policy.pagingAxis
     const signature = `${this.state.policy.layout}:${this.state.policy.automaticPaging}:${this.state.policy.direction}:${pagingAxis}:` +
       `${this.state.policy.rotateWidePages}:${this.state.policy.splitWidePages}:${this.state.policy.firstPageAlone}`
     if (signature !== this.topologySignature) {
       this.topologySignature = signature
       this.topologyRevision += 1
-      this.displayKeys = keys
     }
-    this.displayKeys = keys
+    this.rebuildDisplayKeys()
     this.ensureWindowCurrent()
     this.rebuildPagerRows()
     if (automaticRegroup && this.state.anchor !== null) {
       const resolved = this.map.resolve(this.state.anchor)
       if (resolved.resolved()) {
         const resolvedIndex = resolved.displayIndex
-        const current = this.pagerRows.find((row: ReaderPagerRow): boolean =>
-          row.context.unit.key.equals(this.state.unit!.key) && row.index === resolvedIndex)
+        const current = this.pagerRows[this.pagerIndexOf(resolvedIndex)]
         if (current?.key === previousKey) {
           this.state.displayIndex = resolvedIndex
           this.state.anchor = resolved.anchor
@@ -1808,7 +1806,7 @@ export class ReaderPagedSession {
     }
     if (value.bodySourceReady) value.bodySourceFailed = false
     if (previous !== undefined && this.samePageMetadata(previous, value)) return false
-    this.pages.set(page.sourceIndex, value)
+    this.storePage(this.pages, value)
     return true
   }
 
@@ -1871,7 +1869,7 @@ export class ReaderPagedSession {
     const value = previous?.copy() ?? page.copy()
     value.width = page.width
     value.height = page.height
-    context.pages.set(page.sourceIndex, value)
+    this.storePage(context.pages, value)
     if (context.map?.updatePage(value) !== true && this.state.policy.layout === 'spread') {
       this.invalidateAutomaticPairing(context, page.sourceIndex)
     }
@@ -2102,17 +2100,36 @@ export class ReaderPagedSession {
     return true
   }
 
+  private rebuildDisplayKeys(): void {
+    this.displayKeys = []
+    const map = this.map
+    if (map === null) return
+    for (let i = 0; i < map.count(); i++) this.displayKeys.push(map.itemKey(i))
+  }
+
+  // A chapter contributes one contiguous run. Prepending a neighbour moves
+  // that run, while selecting a prepared neighbour changes the current run.
+  private pagerIndexOf(local: number): number {
+    const index = this.pagerOffset + local
+    const row = this.pagerRows[index]
+    if (row !== undefined && row.index === local && this.state.unit?.key.equals(row.context.unit.key)) return index
+    return this.pagerRows.findIndex((candidate: ReaderPagerRow): boolean =>
+      candidate.index === local && this.state.unit?.key.equals(candidate.context.unit.key) === true)
+  }
+
   private pagerSelectedIndex(): number {
-    return Math.max(0, this.pagerRows.findIndex((row: ReaderPagerRow): boolean =>
-      this.state.unit?.key.equals(row.context.unit.key) === true && row.index === this.state.displayIndex))
+    return Math.max(0, this.pagerIndexOf(this.state.displayIndex))
   }
 
   private rebuildPagerRows(): void {
     const oldResources = this.resourceWindowIndexes.map((index: number): string => this.pagerRows[index]?.key ?? '')
     const rows: ReaderPagerRow[] = []
+    let offset = 0
     this.windowUnits.forEach((context: ReaderWindowUnit): void => {
-      if (context.unit.key.equals(this.state.unit!.key)) context.map = this.map
-      else if (context.map === null || context.automaticDirtyFrom >= 0 && !this.automaticPagingBusy) {
+      if (context.unit.key.equals(this.state.unit!.key)) {
+        offset = rows.length
+        context.map = this.map
+      } else if (context.map === null || context.automaticDirtyFrom >= 0 && !this.automaticPagingBusy) {
         context.map = this.state.policy.automaticPaging ? this.buildAutomaticMap(context) :
           new ReaderDisplayMap(context.unit, Array.from(context.pages.values()), this.state.policy)
       }
@@ -2125,8 +2142,10 @@ export class ReaderPagedSession {
     if (sameUnits && (this.pagerRows.length !== rows.length || this.pagerRows.some(
       (row: ReaderPagerRow, index: number): boolean => row.key !== rows[index].key))) this.topologyRevision += 1
     this.pagerRows = rows
-    this.resourceWindowIndexes = oldResources.map((key: string): number => rows.findIndex(
-      (row: ReaderPagerRow): boolean => row.key === key)).filter((index: number): boolean => index >= 0)
+    this.pagerOffset = offset
+    this.pagerKeys = rows.map((row: ReaderPagerRow): string => row.key)
+    this.resourceWindowIndexes = oldResources.map((key: string): number =>
+      this.pagerKeys.indexOf(key)).filter((index: number): boolean => index >= 0)
   }
 
   private framesForPagerRow(index: number): ReaderPagedFrame[] {
@@ -2165,11 +2184,8 @@ export class ReaderPagedSession {
     this.state.selectionId += 1
     this.state.canPreviousUnit = this.catalog.adjacent(row.context.unit.copy(), 'previous') !== null
     this.state.canNextUnit = this.catalog.adjacent(row.context.unit.copy(), 'next') !== null
-    this.displayKeys = []
-    for (let local = 0; local < (this.map?.count() ?? 0); local++) {
-      this.displayKeys.push((this.map?.item(local)?.parts ?? []).map((part: ReaderDisplayPart): string =>
-        `${part.sourceIndex}:${part.fragment}`).join('+'))
-    }
+    this.pagerOffset = index - row.index
+    this.rebuildDisplayKeys()
     this.reconcile()
     this.automaticPagerSelection = this.state.selectionId
     this.schedulePendingAutomaticPairing()
@@ -2219,10 +2235,23 @@ export class ReaderPagedSession {
     })
   }
 
+  // The List outlives a chapter. Keep an aligned array of immutable page
+  // records so each frame can detach it without walking every discovered row.
+  private storePage(pages: Map<number, ReaderPage>, value: ReaderPage): void {
+    pages.set(value.sourceIndex, value)
+    if (this.continuousRows.length === 0) return
+    const context = this.windowUnits.find((unit: ReaderWindowUnit): boolean => unit.pages === pages)
+    if (context === undefined || context.continuousOffset < 0) return
+    const index = context.continuousOffset + value.sourceIndex
+    if (this.continuousRows[index]?.context === context) this.continuousRecords[index] = value
+  }
+
   private continuousSelectedIndex(): number {
     if (this.state.policy.layout !== 'continuous') return this.state.displayIndex
-    return Math.max(0, this.continuousRows.findIndex((row: ReaderContinuousRow): boolean =>
-      this.state.unit?.key.equals(row.context.unit.key) === true && row.index === this.state.displayIndex))
+    const context = this.windowUnits.find((unit: ReaderWindowUnit): boolean => unit.pages === this.pages)
+    if (context === undefined || context.continuousOffset < 0) return 0
+    const index = context.continuousOffset + this.state.displayIndex
+    return this.continuousRows[index]?.context === context && this.state.unit?.key.equals(context.unit.key) ? index : 0
   }
 
   private ensureWindowCurrent(): ReaderWindowUnit | null {
@@ -2248,11 +2277,21 @@ export class ReaderPagedSession {
     const previousStart = this.displayKeys[this.continuousStart]
     const previousEnd = this.displayKeys[this.continuousEnd]
     const rows: ReaderContinuousRow[] = []
+    const keys: string[] = []
+    const records: Array<ReaderPage | null> = []
     this.windowUnits.forEach((context: ReaderWindowUnit): void => {
-      for (let index = 0; index < context.unit.pageCount; index++) rows.push(new ReaderContinuousRow(context, index))
+      context.continuousOffset = rows.length
+      const prefix = readerContinuousRowPrefix(context.unit.key)
+      for (let index = 0; index < context.unit.pageCount; index++) {
+        const row = new ReaderContinuousRow(context, index, prefix)
+        rows.push(row)
+        keys.push(row.key)
+        records.push(context.pages.get(index) ?? null)
+      }
     })
     this.continuousRows = rows
-    this.displayKeys = rows.map((row: ReaderContinuousRow): string => row.key)
+    this.continuousRecords = records
+    this.displayKeys = keys
     this.resourceWindowIndexes = previousResources.map((key: string): number => this.displayKeys.indexOf(key))
       .filter((index: number): boolean => index >= 0)
     if (previousStart !== undefined) this.continuousStart = this.displayKeys.indexOf(previousStart)
@@ -2297,13 +2336,17 @@ export class ReaderPagedSession {
   private selectContinuousRow(index: number): void {
     const row = this.continuousRows[index]
     if (row === undefined) return
-    const changed = this.state.unit?.key.equals(row.context.unit.key) !== true || this.state.displayIndex !== row.index
-    if (!changed) return
+    const sameChapter = this.pages === row.context.pages && this.state.unit?.key.equals(row.context.unit.key) === true
+    if (sameChapter && this.state.displayIndex === row.index) return
     this.cancelOriginalPreparations(); this.cancelAutoReadSourcePreparations()
     this.state.unit = row.context.unit.copy()
     this.pages = row.context.pages; this.cropPages = row.context.crops; this.assetPlans = row.context.plans
     this.processing = row.context.processing
-    this.map = new ReaderDisplayMap(row.context.unit, Array.from(this.pages.values()), this.state.policy)
+    // In continuous mode the display map is one-to-one. Metadata updates
+    // are installed as they arrive, without rebuilding on each visible row.
+    if (!sameChapter || this.map === null) {
+      this.map = new ReaderDisplayMap(row.context.unit, Array.from(this.pages.values()), this.state.policy)
+    }
     this.state.displayIndex = row.index
     this.state.anchor = new ReaderReadingAnchor(row.context.unit.key, this.pages.get(row.index)?.key ?? null, row.index)
     this.state.selectionId += 1
@@ -2338,7 +2381,7 @@ export class ReaderPagedSession {
       previous.previewHeight === value.previewHeight && previous.previewCoversWholePage === value.previewCoversWholePage) {
       return false
     }
-    context.pages.set(page.sourceIndex, value)
+    this.storePage(context.pages, value)
     if (this.state.policy.layout !== 'continuous') {
       if (context.map?.updatePage(value) !== true) {
         if (this.state.policy.automaticPaging && this.state.policy.layout === 'spread') {
@@ -2554,6 +2597,9 @@ export class ReaderPagedSession {
       if (context.processing !== this.processing && context.processing !== keep) context.processing.clear()
     })
     this.windowUnits = []; this.continuousRows = []; this.pagerRows = []; this.continuousProcessingUnits = []
+    this.continuousRecords = []
+    this.pagerKeys = []
+    this.pagerOffset = 0
     this.resourceWindowIndexes = []
   }
 
