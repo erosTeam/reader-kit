@@ -624,7 +624,9 @@ export struct ReaderPagedViewport {
         .direction(Direction.Ltr)
         // Bind the ratio on the measured node too. Late page metadata must
         // invalidate layout even if the window itself has not changed.
-        .aspectRatio(this.joinedRatio)
+        // An explicit aspectRatio caps a joined Row at its parent's width
+        // even when the measured spread must overflow it for panning.
+        .aspectRatio(this.measuredPageRatio === undefined ? this.joinedRatio : undefined)
         .width(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportWidth : this.frameHeight() * this.totalRatio())
         .height(this.fitWholePageInViewport() || this.joinedRatio !== undefined ? '100%' : this.equalSlots() ? this.viewportHeight : this.frameHeight())
         .scale({ x: this.rowTransform.scale, y: this.rowTransform.scale })
