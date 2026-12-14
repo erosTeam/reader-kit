@@ -773,6 +773,29 @@ test('continuous entry token uses the global row while preserving its real sourc
 })
 
 
+test('a short last page ending on the viewport pixel is complete, one pixel beyond is not', () => {
+  for (const [axis, density, viewport, size, round] of [
+    ['vertical', 2.375, 2560, 1277, n => n],
+    ['horizontal', 2.375, 1600, 792, Math.fround],
+    ['rtl', 3.25, 1260, 426, n => n],
+  ]) {
+    const vp = px => round(px / density)
+    const list = new ContinuousMeasure()
+    const policy = { continuousAxis: axis === 'vertical' ? 'vertical' : 'horizontal', direction: axis === 'rtl' ? 'rtl' : 'ltr' }
+    const rect = (start, extent) => axis === 'vertical' ? { y: vp(start), height: vp(extent) } :
+      { x: vp(axis === 'rtl' ? viewport - start - extent : start), width: vp(extent) }
+    const rows = []
+    Object.assign(list, { snapshot: { policy }, leadingCatalogRows: 0, viewWidth: vp(viewport), viewHeight: vp(viewport),
+      scroller: { getItemRect: index => rows[index] } })
+    for (const overflow of [0, 1]) {
+      const start = viewport - size + overflow
+      rows[0] = rect(start - viewport, viewport)
+      rows[1] = rect(start, size)
+      assert.equal(list.measuredPosition(0, 1), overflow === 0 ? 1 : 0, axis + ' overflow=' + overflow)
+    }
+  }
+})
+
 test('webtoon observed position follows measured page ends, including a short last chapter', () => {
   const Visible = evaluate(`export class Visible { ${methods('ReaderContinuousSurface',
     'ReaderContinuousList', ['measuredPosition'])} }`).Visible

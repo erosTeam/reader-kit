@@ -789,6 +789,11 @@ struct ReaderContinuousList {
    * peeks above it. No isAtEnd or total-scroll estimate grants an observation.
    */
   private measuredPosition(start: number, end: number): number {
+    // Native row start, size and viewport can round independently in vp.
+    // Allow one float32 relative step at the trailing edge, well below a
+    // physical pixel. A genuinely clipped following page must still wait.
+    const viewport = this.viewportExtent()
+    const trailing = viewport + viewport * (2 ** -23)
     for (let index = end; index >= start; index--) {
       const rect = this.scroller.getItemRect(index + this.leadingCatalogRows)
       // This row's aspect-ratio Stack is the drawable body. Native layout
@@ -797,8 +802,7 @@ struct ReaderContinuousList {
       const start = this.itemStart(rect)
       const extent = this.itemExtent(rect)
       const end = start + extent
-      if (extent > 0 && start < this.viewportExtent() && end > 0 &&
-        (end <= this.viewportExtent() || start < 0)) return index
+      if (extent > 0 && start < viewport && end > 0 && (end <= trailing || start < 0)) return index
     }
     return start
   }

@@ -245,6 +245,9 @@ The following are existing preservation requirements, not new feature work:
   the full HDR overlay exceeds its existing pixel budget.
   Webtoon position follows measured page ends (falling back to the tall page
   crossing the viewport top); native decoded-pixel receipts still gate progress.
+  A short page ending on the viewport edge remains complete after separate
+  vp conversions of its start, size and viewport. Keep even a one-pixel
+  overhang incomplete on either axis, including right-to-left reading.
   An explicit seek retains its selected visible page until user scrolling takes over.
   Measure the continuous viewport before creating the first List, so its
   initial index and cell heights use real geometry rather than an arithmetic
