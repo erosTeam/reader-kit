@@ -39,7 +39,7 @@ function evaluate(source) {
       if (name === '@kit.ArkUI') return { window: { AvoidAreaType: { TYPE_SYSTEM: 0 } }, FrameCallback: class FrameCallback {}, UIUtils: { applySync: action => action() } }
       assert.fail(`unexpected import: ${name}`)
     },
-    ObservedV2: value => value, ComponentV2: value => value,
+    ObservedV2: value => value, ComponentV2: value => value, Provider: () => () => {},
     Builder() {}, Trace() {}, Param() {}, Require() {}, Event() {}, Local() {}, Computed() {}, BuilderParam() {}, Monitor: () => () => {},
     ImageInterpolation: { Low: 'low', Medium: 'medium', High: 'high' },
     Curve: { FastOutSlowIn: 'curve' },

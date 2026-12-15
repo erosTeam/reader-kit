@@ -19,18 +19,37 @@ const CHROME_HIDE_DURATION_MS: number = 200
 export type ReaderRuntimePolicyIntent = 'layout' | 'direction' | 'reading_mode' | 'spread_layout' |
   'first_page_alone' | 'split_wide_pages'
 
+// Zero-radius effects lose their tint. Paint the same translucent fill directly
+// when blur is disabled, leaving the content and controls at full opacity.
+const CHROME_BAR_TINT: ResourceColor = '#B3000000'
+
 export function readerChromeBarBackgroundEffect(): BackgroundEffectOptions {
   return {
     radius: 10,
     saturation: 1.0,
     brightness: 1.0,
-    color: '#B3000000',
+    color: CHROME_BAR_TINT,
   }
 }
 
 export function readerChromeBarHitTestBehavior(): HitTestMode {
   return deviceInfo.sdkApiVersion >= 20 ? HitTestMode.BLOCK_HIERARCHY : HitTestMode.Default
 }
+
+class ReaderSliderMaterial implements AttributeModifier<SliderAttribute> {
+  private disableBlur: boolean
+
+  constructor(disableBlur: boolean) {
+    this.disableBlur = disableBlur
+  }
+
+  applyNormalAttribute(slider: SliderAttribute): void {
+    if (deviceInfo.apiAvailable('26.0.0')) slider.systemMaterial(this.disableBlur ? uiMaterial.Material.empty : undefined)
+  }
+}
+
+const PLAIN_SLIDER = new ReaderSliderMaterial(true)
+const SYSTEM_SLIDER = new ReaderSliderMaterial(false)
 
 class ReaderChromeFadeFrame extends FrameCallback {
   private readonly run: () => void
@@ -656,9 +675,13 @@ export struct ReaderChrome {
     }.fontColor(this.moreMenuTextColor)
   }
 
-  private menuMaterial(): SystemUiMaterial | undefined {
-    return deviceInfo.apiAvailable('26.0.0') ?
-      new uiMaterial.ImmersiveMaterial({ style: uiMaterial.ImmersiveStyle.THICK }) : undefined
+  private menuOptions(options: MenuOptions): MenuOptions {
+    if (this.appearance.resolveMenuOptions) return this.appearance.resolveMenuOptions(options)
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      options.systemMaterial = this.appearance.disableControlBlur ? uiMaterial.Material.empty :
+        new uiMaterial.ImmersiveMaterial({ style: uiMaterial.ImmersiveStyle.THICK })
+    }
+    return options
   }
 
   @Builder
@@ -834,11 +857,10 @@ export struct ReaderChrome {
             }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
               .id('rkit-runtime-settings').accessibilityText($r('app.string.rkit_runtime_settings'))
               .enabled(this.active && this.snapshot.phase === 'ready')
-              .bindMenu(this.RuntimeMenu, {
-                systemMaterial: this.menuMaterial(),
+              .bindMenu(this.RuntimeMenu, this.menuOptions({
                 aboutToAppear: (): void => { this.onMenuVisible(true) },
                 onDisappear: (): void => { this.onMenuVisible(false) },
-              })
+              }))
           }
           if (this.reloadAvailable || this.informationAvailable || this.externalOpenAvailable || this.zoomResetAvailable || this.chapterNavigationAvailable ||
             this.hostActions.length > 0) {
@@ -865,12 +887,11 @@ export struct ReaderChrome {
                 this.moreMenuTextColor = this.appearance.resolveMoreMenuTextColor?.() ?? $r('sys.color.font_primary')
                 this.moreShown = true
               })
-              .bindMenu(this.moreShown, this.MoreMenu, {
+              .bindMenu(this.moreShown, this.MoreMenu, this.menuOptions({
                 placement: Placement.BottomRight,
-                systemMaterial: this.menuMaterial(),
                 aboutToAppear: (): void => { this.onMenuVisible(true) },
                 onDisappear: (): void => { this.finishMoreMenu() },
-              })
+              }))
           }
         }.width('100%').height(56).alignItems(VerticalAlign.Center)
         if (!this.hostTitleControlAvailable) {
@@ -892,7 +913,8 @@ export struct ReaderChrome {
         }
       }.width('100%').height(this.topInset + 56)
         .padding({ top: this.topInset, left: 8, right: 8 })
-        .backgroundEffect(readerChromeBarBackgroundEffect())
+        .backgroundEffect(this.appearance.disableControlBlur ? undefined : readerChromeBarBackgroundEffect())
+        .backgroundColor(this.appearance.disableControlBlur ? CHROME_BAR_TINT : Color.Transparent)
         .position({ x: 0, y: 0 })
         .opacity(this.chromeOpacity)
         .visibility(this.chromeLayerVisible ? Visibility.Visible : Visibility.Hidden)
@@ -922,6 +944,7 @@ export struct ReaderChrome {
             .fontSize(14).fontColor(Color.White).constraintSize({ minWidth: 30 }).maxLines(1)
           Slider({ value: Math.max(1, this.value()), min: 1, max: Math.max(2, this.count()), step: 1,
             style: SliderStyle.InSet, reverse: this.snapshot.policy.direction === 'rtl' })
+            .attributeModifier(this.appearance.disableControlBlur ? PLAIN_SLIDER : SYSTEM_SLIDER)
             .layoutWeight(1).trackColor('#33FFFFFF').selectedColor(this.accent)
             .enabled(this.active && this.snapshot.phase === 'ready' && this.count() > 1)
             .id('rkit-source-slider').accessibilityText($r('app.string.rkit_seek_page'))
@@ -946,12 +969,11 @@ export struct ReaderChrome {
               .enabled(this.active && !this.saveBusy && !this.shareBusy && !this.informationBusy && !this.snapshot.originalPreparing &&
                 (this.saveTarget('current') !== null || this.saveTarget('left') !== null || this.saveTarget('right') !== null))
               .onClick((): void => { this.openSave() })
-              .bindMenu(this.saveMenuShown, this.SaveMenu, {
+              .bindMenu(this.saveMenuShown, this.SaveMenu, this.menuOptions({
                 placement: Placement.TopRight,
-                systemMaterial: this.menuMaterial(),
                 aboutToAppear: (): void => { this.onMenuVisible(true) },
                 onDisappear: (): void => { this.saveMenuShown = false; this.onMenuVisible(false) },
-              })
+              }))
           }
           if (this.originalAvailable) {
             Button({ type: ButtonType.Circle }) {
@@ -966,12 +988,11 @@ export struct ReaderChrome {
               .enabled(this.active && !this.snapshot.originalPreparing && !this.saveBusy && !this.shareBusy &&
                 !this.informationBusy && this.snapshot.frames.some(frame => this.canOriginal(frame)))
               .onClick((): void => { this.openOriginal() })
-              .bindMenu(this.originalMenuShown, this.OriginalMenu, {
+              .bindMenu(this.originalMenuShown, this.OriginalMenu, this.menuOptions({
                 placement: Placement.TopRight,
-                systemMaterial: this.menuMaterial(),
                 aboutToAppear: (): void => { this.onMenuVisible(true) },
                 onDisappear: (): void => { this.originalMenuShown = false; this.onMenuVisible(false) },
-              })
+              }))
           }
           // Restore the established host order without changing shared actions.
           if (this.appearance.spreadControlsLeading) {
@@ -1002,11 +1023,10 @@ export struct ReaderChrome {
             }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
               .enabled(this.active && this.snapshot.phase === 'ready')
               .id('rkit-reading-mode').accessibilityText($r('app.string.rkit_runtime_settings'))
-              .bindMenu(this.RuntimeMenu, {
-                systemMaterial: this.menuMaterial(),
+              .bindMenu(this.RuntimeMenu, this.menuOptions({
                 aboutToAppear: (): void => { this.onMenuVisible(true) },
                 onDisappear: (): void => { this.onMenuVisible(false) },
-              })
+              }))
           }
         }.width('100%').height(this.appearance.controlsHeight > 0 ? this.appearance.controlsHeight : undefined)
           .padding({ left: this.appearance.controlsPadding, right: this.appearance.controlsPadding })
@@ -1018,7 +1038,8 @@ export struct ReaderChrome {
           (this.thumbnailRailExpanded ? this.thumbnailRailHeight : 0))
         .justifyContent(FlexAlign.End)
         .clip(true)
-        .backgroundEffect(readerChromeBarBackgroundEffect())
+        .backgroundEffect(this.appearance.disableControlBlur ? undefined : readerChromeBarBackgroundEffect())
+        .backgroundColor(this.appearance.disableControlBlur ? CHROME_BAR_TINT : Color.Transparent)
         .opacity(this.chromeOpacity)
         .visibility(this.chromeLayerVisible ? Visibility.Visible : Visibility.Hidden)
         .hitTestBehavior(this.visible ? readerChromeBarHitTestBehavior() : HitTestMode.None)

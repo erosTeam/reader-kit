@@ -3,6 +3,7 @@ import { ReaderAssetFailure } from '@reader-kit/core'
 /** Shared failure material only. The parent owns layout; the session owns retry. */
 @ComponentV2
 export struct ReaderFailurePanel {
+  @Consumer('readerKit.disableControlBlur') private disableControlBlur: boolean = false
   @Require @Param page: number
   @Param failure: ReaderAssetFailure | null = null
   @Param compact: boolean = false
@@ -38,7 +39,7 @@ export struct ReaderFailurePanel {
         .onClick((): void => { this.onRetry() })
     }
     .width('100%').constraintSize({ maxWidth: this.compact ? 196 : 280 })
-    .padding(16).backgroundBlurStyle(BlurStyle.BACKGROUND_THIN)
+    .padding(16).backgroundBlurStyle(this.disableControlBlur ? BlurStyle.NONE : BlurStyle.BACKGROUND_THIN)
     .backgroundColor('#665F6368').borderRadius(24).clip(true)
     .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
     .hitTestBehavior(HitTestMode.Default).id(`rkit-failure-page-${this.page}`)

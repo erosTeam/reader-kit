@@ -13,6 +13,9 @@ export interface ReaderChromeAppearance {
   mediaActionsInMenu: boolean
   groupMoreActions?: boolean
   resolveMoreMenuTextColor?: () => ResourceColor
+  /** Remove only UI backdrop effects without changing page pixels or gesture regions. */
+  disableControlBlur?: boolean
+  resolveMenuOptions?: (options: MenuOptions) => MenuOptions
   spreadControlsLeading: boolean
 }
 

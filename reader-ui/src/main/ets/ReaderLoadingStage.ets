@@ -159,6 +159,7 @@ struct ReaderLoadingBar {
  */
 @ComponentV2
 export struct ReaderLoadingStage {
+  @Consumer('readerKit.disableControlBlur') private disableControlBlur: boolean = false
   @Param label: ResourceStr = ''
   @Param loaded: number = 0
   @Param total: number = 0
@@ -229,7 +230,7 @@ export struct ReaderLoadingStage {
           left: LOADING_STAGE_PADDING,
           right: LOADING_STAGE_PADDING,
         })
-        .backgroundBlurStyle(BlurStyle.BACKGROUND_THIN)
+        .backgroundBlurStyle(this.disableControlBlur ? BlurStyle.NONE : BlurStyle.BACKGROUND_THIN)
         .backgroundColor(LOADING_TRANSITION_PANEL_COLOR)
         .borderRadius(LOADING_TRANSITION_PANEL_RADIUS)
         .clip(true)

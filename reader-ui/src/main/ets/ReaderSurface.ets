@@ -156,6 +156,9 @@ export struct ReaderSurface {
   @Param entryPreview: ReaderEntryPreviewSource | null = null
   @Param contentOpacity: number = 1
   @Param chromeAppearance: ReaderChromeAppearance = DEFAULT_READER_CHROME_APPEARANCE
+  // Page loading and retry overlays live below both virtualized viewport types.
+  // Share this appearance independently of page identity or decode requests.
+  @Provider('readerKit.disableControlBlur') private disableControlBlur: boolean = false
   @BuilderParam modeControl?: (params: ReaderModeControlParams) => void
   @BuilderParam autoReadControl?: (params: ReaderAutoReadControlParams) => void
   /** Optional host-owned title leaf; omitted hosts keep the stock centered page indicator. */
@@ -343,7 +346,13 @@ export struct ReaderSurface {
     this.observation?.observePosition(position)
   }
 
+  @Monitor('chromeAppearance')
+  syncControlSurface(): void {
+    this.disableControlBlur = this.chromeAppearance.disableControlBlur === true
+  }
+
   aboutToAppear(): void {
+    this.syncControlSurface()
     this.chromeDisposed = false
     this.chromeCloseRequested = false
     // Initial chrome uses the same show ordering as a later tap.
