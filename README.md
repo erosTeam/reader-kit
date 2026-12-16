@@ -26,7 +26,10 @@ Hosts may disable real-time control blur with `ReaderChromeAppearance.disableCon
 Toolbar, page loading and retry colors retain their alpha. Layout and input stay unchanged.
 A host supplying `resolveMenuOptions` owns the menu material in all modes and must
 preserve placement and visibility callbacks. Omitted options keep the current
-glass and blur behavior. The choice never applies to image processing or the canvas.
+glass and blur behavior. The optional `applyInformationDialogSurface` hook only
+styles the image information card. The native dialog uses its original defaults
+when the hook is absent. ReaderSurface owns the content, action and dismissal.
+These choices never apply to image processing or the canvas.
 
 Passive reading overlays can reuse the page number's outlined text through
 `ReaderStatusText`. A host can match its page number to a companion overlay

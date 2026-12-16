@@ -69,6 +69,28 @@ function surface(session) {
   s.saveController.subscribe(v=>s.saveBusy=v)
   return {s,toasts}
 }
+test('image information keeps native defaults and releases the same presentation guard with host styling',async()=>{
+  const session=await realSession(),{s}=surface(session),frame=session.snapshot().frames[0],dialogs=[]
+  Object.assign(s,{informationEpoch:0,informationText:()=>'123 × 456',getUIContext:()=>({showAlertDialog:d=>dialogs.push(d)})})
+  session.imageInformation=async()=>({})
+  for(const styled of [false,true]) {
+    s.chromeAppearance=styled?{applyInformationDialogSurface:d=>{d.backgroundColor='#F2F1F3F5'}}:{}
+    const count=dialogs.length
+    await s.showInformation(frame)
+    await s.showInformation(frame)
+    assert.equal(dialogs.length,count+1)
+    const dialog=dialogs[count]
+    assert.equal(dialog.backgroundColor,styled?'#F2F1F3F5':undefined)
+    assert.equal(dialog.message,'123 × 456')
+    assert.equal(dialog.primaryButton.value,'app.string.rkit_ok')
+    dialog.primaryButton.action()
+    assert.equal(s.informationBusy,true)
+    dialog.onDidDisappear()
+    assert.equal(s.informationBusy,false)
+    assert.equal(s.informationPresented,false)
+  }
+  session.close()
+})
 test('save/share/info mutual exclusion executes real guards and controller busy',async()=>{
   const session=await realSession(),{s}=surface(session),done=deferred();let calls=0
   s.mediaActions={imageSave:{prepare:async()=>{calls++;return {present:()=>done.promise,release(){}}}},imageShare:null,informationSupplement:null}

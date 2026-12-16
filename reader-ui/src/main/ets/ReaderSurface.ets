@@ -782,14 +782,16 @@ export struct ReaderSurface {
     try {
       this.informationPresented = true
       console.info('[ReaderSurface] information_present')
-      this.getUIContext().showAlertDialog({
+      const options: AlertDialogParamWithConfirm | AlertDialogParamWithButtons | AlertDialogParamWithOptions = {
         title: $r('app.string.rkit_info_title', frame.part.sourceIndex + 1),
         message: this.informationText(value, frame),
         primaryButton: { value: $r('app.string.rkit_ok'), action: (): void => {} },
         onDidDisappear: (): void => {
           if (epoch === this.informationEpoch) { this.informationPresented = false; this.informationBusy = false }
         },
-      })
+      }
+      this.chromeAppearance.applyInformationDialogSurface?.(options)
+      this.getUIContext().showAlertDialog(options)
     } catch (error) {
       console.warn(`[ReaderSurface] information_present_failed code=${(error as BusinessError).code ?? 0}`)
       this.informationPresented = false; this.informationBusy = false
