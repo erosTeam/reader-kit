@@ -39,6 +39,26 @@ function viewport(layout = 'split') {
 }
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`)
 
+test('a transient missing page child leaves no stale offset and the next layout measures normally', () => {
+  const Bounds = subject('ReaderPagedViewport', ['onMeasureSize', 'onPlaceChildren', 'measurePage'])
+  const bounds = Object.assign(new Bounds(), { left: 20, top: 40, scaleMode: 1 })
+  const constraints = { minWidth: 50, maxWidth: 320, maxHeight: 480 }
+  const empty = bounds.onMeasureSize({}, [], constraints)
+  assert.deepEqual({ ...empty }, { width: 50, height: 0 })
+  bounds.onPlaceChildren({}, [], constraints)
+  let position
+  const child = {
+    measure: c => ({ width: c.maxWidth, height: c.maxHeight }),
+    layout: offset => { position = { ...offset } }
+  }
+  assert.deepEqual(bounds.onMeasureSize({}, [child], constraints), { width: 320, height: 480 })
+  bounds.onPlaceChildren({}, [child], constraints)
+  assert.deepEqual(position, { x: 0, y: 0 })
+  bounds.ratio = 0.5
+  assert.deepEqual(bounds.onMeasureSize({}, [child], constraints), { width: 240, height: 480 })
+  bounds.onPlaceChildren({}, [], constraints)
+})
+
 test('split equal slots contain unequal pages and both actual outer edges remain reachable', () => {
   const v = viewport(), g = v.geometry()
   assert.equal(v.equalSlots(), true)

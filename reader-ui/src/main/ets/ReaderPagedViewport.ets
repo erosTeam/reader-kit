@@ -1089,6 +1089,12 @@ struct ReaderOriginalBounds {
   onMeasureSize(_self: GeometryInfo, children: Measurable[], constraints: ConstraintSizeOptions): SizeResult {
     this.left = 0
     this.top = 0
+    // The page row or original image can detach between layout passes.
+    // Honor the parent's minimums without recording geometry for a missing page.
+    const child = children[0]
+    if (child === undefined) {
+      return { width: Number(constraints.minWidth) || 0, height: Number(constraints.minHeight) || 0 }
+    }
     const w = Number(constraints.maxWidth)
     const h = Number(constraints.maxHeight)
     if (this.split !== undefined) {
@@ -1096,18 +1102,18 @@ struct ReaderOriginalBounds {
       // Each half of the Row spans one column plus the gap. Centering the
       // image in its narrower slot leaves exactly one scaled gap between them.
       this.split.slotWidth = Math.max(1, (w - this.split.gap) / 2) * page.pageScale
-      return this.measurePage(children[0], page, (w + this.split.gap) * page.pageScale, h * page.pageScale)
+      return this.measurePage(child, page, (w + this.split.gap) * page.pageScale, h * page.pageScale)
     }
-    if (this.ratio === undefined) return children[0].measure(constraints)
+    if (this.ratio === undefined) return child.measure(constraints)
     const height = Math.min(h, (this.column?.slotWidth ?? w) / this.ratio)
     const width = height * this.ratio
     if (this.scaleMode > 1 && height > 0) {
       const viewport = new ReaderViewportGeometry(w, h, width, height)
       // sourceHeight is already converted from source pixels to vp.
       const page = viewport.scaledPage(this.scaleMode, 1, this.sourceHeight / height)
-      return this.measurePage(children[0], page, page.contentWidth, page.contentHeight)
+      return this.measurePage(child, page, page.contentWidth, page.contentHeight)
     }
-    return children[0].measure({ minWidth: width, maxWidth: width, minHeight: height, maxHeight: height })
+    return child.measure({ minWidth: width, maxWidth: width, minHeight: height, maxHeight: height })
   }
 
   private measurePage(child: Measurable, page: ReaderViewportGeometry, width: number, height: number): SizeResult {
@@ -1119,11 +1125,13 @@ struct ReaderOriginalBounds {
   }
 
   onPlaceChildren(_self: GeometryInfo, children: Layoutable[], _constraints: ConstraintSizeOptions): void {
+    const child = children[0]
+    if (child === undefined) return
     const pan = this.restingPan
     if (this.scaleMode > 1 && pan !== undefined && pan.matches(Number(_constraints.maxWidth), Number(_constraints.maxHeight))) {
-      children[0].layout({ x: this.left + pan.x, y: this.top + pan.y })
+      child.layout({ x: this.left + pan.x, y: this.top + pan.y })
     } else {
-      children[0].layout({ x: this.left, y: this.top })
+      child.layout({ x: this.left, y: this.top })
     }
   }
 
