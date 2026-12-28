@@ -95,8 +95,19 @@ export class ReaderObservedPosition {
 
 /** A long press owns one visible continuous image without changing the reading anchor. */
 export class ReaderImageMenuTarget {
-  constructor(readonly itemKey: string, readonly topology: number, readonly navigation: number,
-    readonly slotId: number, readonly requestId: number) {}
+  readonly itemKey: string
+  readonly topology: number
+  readonly navigation: number
+  readonly slotId: number
+  readonly requestId: number
+
+  constructor(itemKey: string, topology: number, navigation: number, slotId: number, requestId: number) {
+    this.itemKey = itemKey
+    this.topology = topology
+    this.navigation = navigation
+    this.slotId = slotId
+    this.requestId = requestId
+  }
 }
 
 export class ReaderPagedSnapshot {

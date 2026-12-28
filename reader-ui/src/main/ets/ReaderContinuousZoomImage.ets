@@ -26,7 +26,7 @@ export struct ReaderContinuousZoomImage {
   @Require @Param interactionAllowed: boolean
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onTap: (windowX: number, windowY: number) => void = () => {}
-  @Param onImageLongPress?: (x: number, y: number, slot: number, request: number) => boolean
+  @Param onImageLongPress: ((x: number, y: number, slot: number, request: number) => boolean) | undefined = undefined
   @Event onLock: (identity: string, locked: boolean) => void = () => {}
   @Event onZoomedChange: (identity: string, zoomed: boolean) => void = () => {}
   @Event onDecodedOriginal: (identity: string) => void = () => {}

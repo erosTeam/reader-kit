@@ -12,7 +12,15 @@ import { ReaderEnhancementStatus } from './ReaderEnhancementStatus'
 import { ReaderTitleParams } from './ReaderTitleParams'
 
 export class ReaderImageMenuRequest {
-  constructor(readonly x: number, readonly y: number, readonly target?: ReaderImageMenuTarget) {}
+  readonly x: number
+  readonly y: number
+  readonly target?: ReaderImageMenuTarget
+
+  constructor(x: number, y: number, target?: ReaderImageMenuTarget) {
+    this.x = x
+    this.y = y
+    this.target = target
+  }
 }
 
 const CHROME_ACTION_TOUCH_SIZE: number = 44

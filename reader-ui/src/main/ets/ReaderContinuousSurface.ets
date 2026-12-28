@@ -101,7 +101,7 @@ export struct ReaderContinuousSurface {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => ReaderTapAction = () => 'none'
-  @Param onImageLongPress?: (x: number, y: number, target: ReaderImageMenuTarget) => boolean
+  @Param onImageLongPress: ((x: number, y: number, target: ReaderImageMenuTarget) => boolean) | undefined = undefined
   @Event onRange: (start: number, end: number, topology: number, navigation: number, position?: number) => void = () => {}
   @Event onDecodedOriginal: (slot: number, request: number) => void = () => {}
   @Event onPresented: (slot: number, request: number, success: boolean, width: number, height: number) => void = () => {}
@@ -189,7 +189,7 @@ struct ReaderContinuousList {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => ReaderTapAction = () => 'none'
-  @Param onImageLongPress?: (x: number, y: number, target: ReaderImageMenuTarget) => boolean
+  @Param onImageLongPress: ((x: number, y: number, target: ReaderImageMenuTarget) => boolean) | undefined = undefined
   @Require @Param initialViewportWidth: number
   @Require @Param initialViewportHeight: number
   @Require @Param createdRevision: number
@@ -1190,7 +1190,7 @@ struct ReaderContinuousCell {
   @Require @Param active: boolean
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onTap: (windowX: number, windowY: number) => void = () => {}
-  @Param onImageLongPress?: (x: number, y: number, slot: number, request: number) => boolean
+  @Param onImageLongPress: ((x: number, y: number, slot: number, request: number) => boolean) | undefined = undefined
   @Require @Param interactionAllowed: boolean
   @Event onLock: (identity: string, locked: boolean) => void = () => {}
   @Event onZoomedChange: (identity: string, zoomed: boolean) => void = () => {}

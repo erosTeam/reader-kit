@@ -181,7 +181,7 @@ export struct ReaderPagedViewport {
   @Param selected: boolean = true
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onTap: (xFraction: number, yFraction: number) => void = () => {}
-  @Param onImageLongPress?: (windowX: number, windowY: number) => boolean
+  @Param onImageLongPress: ((windowX: number, windowY: number) => boolean) | undefined = undefined
   @Event onInputLockChange: (locked: boolean) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean) => void = () => {}
   @Event onDecodedOriginal: (slotId: number, requestId: number) => void = () => {}

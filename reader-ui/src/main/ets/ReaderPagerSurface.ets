@@ -199,7 +199,7 @@ export struct ReaderPagerSurface {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => void = () => {}
-  @Param onImageLongPress?: (windowX: number, windowY: number) => boolean
+  @Param onImageLongPress: ((windowX: number, windowY: number) => boolean) | undefined = undefined
   @Event onBoundary: (direction: ReaderBoundaryDirection, topologyRevision: number,
     navigationRevision: number) => void = () => {}
   @Event onSelect: (index: number, topologyRevision: number, navigationRevision: number) => void = () => {}
@@ -302,6 +302,7 @@ struct ReaderNativePager {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => void = () => {}
+  @Param onImageLongPress: ((windowX: number, windowY: number) => boolean) | undefined = undefined
   @Event onBoundary: (direction: ReaderBoundaryDirection, topologyRevision: number,
     navigationRevision: number) => void = () => {}
   @Event onSelect: (index: number, topologyRevision: number, navigationRevision: number) => void = () => {}
@@ -629,7 +630,7 @@ struct ReaderNativePager {
             }
           },
           onDecodedOriginal: this.onDecodedOriginal, onPresented: this.onPresented,
-          onTap: this.onTap,
+          onTap: this.onTap, onImageLongPress: this.onImageLongPress,
           onVisible: this.onVisible,
           onRetry: (slotId: number, requestId: number): void => {
             this.onRetry(this.snapshot.topologyRevision, item.key, slotId, requestId)
