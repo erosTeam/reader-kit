@@ -7,7 +7,7 @@ import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderDisplayPolicy, ReaderAsset
 import { ReaderViewportGeometry, ReaderViewportTransform } from '@reader-kit/core'
 import { ReaderFailurePanel } from './ReaderFailurePanel'
 import { ReaderAssetNoticePanel } from './ReaderAssetNoticePanel'
-import { READER_DOUBLE_TAP_ZOOM_DURATION_MS, ReaderTapSequence } from './ReaderTapSequence'
+import { READER_DOUBLE_TAP_ZOOM_DURATION_MS, READER_IMAGE_LONG_PRESS_MS, ReaderTapSequence } from './ReaderTapSequence'
 import { ReaderTapArbiter, ReaderTapPoint } from './ReaderTapArbiter'
 import { ReaderEntryRect, ReaderEntryTarget, ReaderEntryTransition } from './ReaderEntryTransition'
 import { FrameCallback } from '@kit.ArkUI'

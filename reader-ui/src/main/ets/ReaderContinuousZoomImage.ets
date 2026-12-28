@@ -1,7 +1,7 @@
 import { ReaderImageEffects, ReaderImageEffectsLayer } from './ReaderImageEffects'
 import { ReaderPagedFrame, ReaderFragment, ReaderViewportGeometry, ReaderViewportTransform } from '@reader-kit/core'
 import { ReaderPagedDecode, ReaderPagedImage } from './ReaderPagedViewport'
-import { READER_DOUBLE_TAP_ZOOM_DURATION_MS, ReaderTapSequence } from './ReaderTapSequence'
+import { READER_DOUBLE_TAP_ZOOM_DURATION_MS, READER_IMAGE_LONG_PRESS_MS, ReaderTapSequence } from './ReaderTapSequence'
 import { ReaderTapArbiter, ReaderTapPoint } from './ReaderTapArbiter'
 import { ReaderEntryTransition } from './ReaderEntryTransition'
 import { ReaderContinuousEntryPosition } from './ReaderContinuousEntryPosition'
