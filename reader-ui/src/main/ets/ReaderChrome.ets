@@ -479,7 +479,8 @@ export struct ReaderChrome {
     }
   }
 
-  private selectChapter(direction: 'previous' | 'next', source: ReaderUnitKey | null = this.moreUnit): void {
+  private selectChapter(direction: 'previous' | 'next'): void {
+    const source = this.moreUnit
     const available = direction === 'previous' ? this.snapshot.canPreviousUnit : this.snapshot.canNextUnit
     this.moreShown = false
     if (this.active && this.chapterNavigationAvailable && !this.chapterNavigationBusy && available &&
@@ -897,34 +898,7 @@ export struct ReaderChrome {
   }
 
   @Builder
-  private ChapterControl(direction: 'previous' | 'next') {
-    Button({ type: ButtonType.Circle }) {
-      SymbolGlyph(direction === 'previous' ? $r('sys.symbol.chevron_left') : $r('sys.symbol.chevron_right'))
-        .fontSize(CHROME_ACTION_SYMBOL_SIZE)
-        .fontColor([this.chapterControlEnabled(direction) ? Color.White : $r('sys.color.font_tertiary')])
-    }.width(CHROME_ACTION_TOUCH_SIZE).height(CHROME_ACTION_TOUCH_SIZE).backgroundColor(Color.Transparent)
-      .id(direction === 'previous' ? 'rkit-previous-chapter' : 'rkit-next-chapter')
-      .accessibilityText(direction === 'previous' ? $r('app.string.rkit_previous_unit') : $r('app.string.rkit_next_unit'))
-      .enabled(this.chapterControlEnabled(direction))
-      .onClick((): void => { this.selectChapter(direction, this.snapshot.unit?.key ?? null) })
-  }
-
-  private chapterControlEnabled(direction: 'previous' | 'next'): boolean {
-    return this.active && !this.chapterNavigationBusy && this.snapshot.phase === 'ready' &&
-      (direction === 'previous' ? this.snapshot.canPreviousUnit : this.snapshot.canNextUnit)
-  }
-
-  private controlRowPadding(): number {
-    // Make room for both chapter buttons without reducing their touch targets.
-    return this.appearance.compactMoreActions && this.chapterNavigationAvailable
-      ? Math.max(0, this.appearance.controlsPadding - 12) : this.appearance.controlsPadding
-  }
-
-  @Builder
   private CenterControl() {
-    if (this.appearance.compactMoreActions && this.chapterNavigationAvailable) {
-      this.ChapterControl('previous')
-    }
     if (this.hostCenterActionAvailable) {
       Text(this.hostCenterActionLabel).fontSize(13).fontColor(Color.White)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
@@ -937,9 +911,6 @@ export struct ReaderChrome {
         })
     } else {
       Blank()
-    }
-    if (this.appearance.compactMoreActions && this.chapterNavigationAvailable) {
-      this.ChapterControl('next')
     }
   }
 
@@ -1187,7 +1158,7 @@ export struct ReaderChrome {
               }))
           }
         }.width('100%').height(this.appearance.controlsHeight > 0 ? this.appearance.controlsHeight : undefined)
-          .padding({ left: this.controlRowPadding(), right: this.controlRowPadding() })
+          .padding({ left: this.appearance.controlsPadding, right: this.appearance.controlsPadding })
           .alignItems(VerticalAlign.Center)
         }.width('100%').height(this.bottomInset + this.appearance.bottomHeight)
           .padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset + 8 })

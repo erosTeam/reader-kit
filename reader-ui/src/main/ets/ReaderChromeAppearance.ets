@@ -12,7 +12,7 @@ export interface ReaderChromeAppearance {
   fixedCounterSides: boolean
   mediaActionsInMenu: boolean
   groupMoreActions?: boolean
-  /** Hosts can opt into the native image/translation submenus and chapter controls. */
+  /** Hosts can opt into the native image and translation submenus. */
   compactMoreActions?: boolean
   submenuBackground?: ResourceColor
   resolveMoreMenuTextColor?: () => ResourceColor
