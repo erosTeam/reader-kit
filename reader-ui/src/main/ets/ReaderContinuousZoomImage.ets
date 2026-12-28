@@ -26,6 +26,7 @@ export struct ReaderContinuousZoomImage {
   @Require @Param interactionAllowed: boolean
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onTap: (windowX: number, windowY: number) => void = () => {}
+  @Param onImageLongPress?: (x: number, y: number, slot: number, request: number) => boolean
   @Event onLock: (identity: string, locked: boolean) => void = () => {}
   @Event onZoomedChange: (identity: string, zoomed: boolean) => void = () => {}
   @Event onDecodedOriginal: (identity: string) => void = () => {}
@@ -130,6 +131,16 @@ export struct ReaderContinuousZoomImage {
 
   private canInteract(): boolean {
     return this.active && this.interactionAllowed && this.frame.asset.phase === 'displayed' && this.componentWidth > 1
+  }
+
+  private imageLongPress(event?: GestureEvent): void {
+    const finger = event?.fingerList.find((value: FingerInfo) => value !== undefined)
+    if (this.onImageLongPress === undefined || finger === undefined || !this.canInteract() ||
+      !this.tapSequence.allowed() || this.pinching || this.panning || this.entryTransition?.pending() === true) return
+    if (this.onImageLongPress(finger.globalX, finger.globalY, this.frame.slotId, this.frame.asset.assetRequestId)) {
+      this.tapSequence.suppress()
+      this.tapArbiter.cancel()
+    }
   }
 
   private interactionRegion(): Rectangle {
@@ -343,6 +354,7 @@ export struct ReaderContinuousZoomImage {
             this.doubleTapEnabled, this.doubleTapIntervalMs)
         }
       }),
+      LongPressGesture({ fingers: 1 }).onAction((event?: GestureEvent): void => { this.imageLongPress(event) }),
       PinchGesture({ fingers: 2 })
         .onActionStart((event?: GestureEvent): void => { this.beginPinch(event) })
         .onActionUpdate((event?: GestureEvent): void => { this.updatePinch(event) })

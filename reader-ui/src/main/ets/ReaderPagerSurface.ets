@@ -199,6 +199,7 @@ export struct ReaderPagerSurface {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => void = () => {}
+  @Param onImageLongPress?: (windowX: number, windowY: number) => boolean
   @Event onBoundary: (direction: ReaderBoundaryDirection, topologyRevision: number,
     navigationRevision: number) => void = () => {}
   @Event onSelect: (index: number, topologyRevision: number, navigationRevision: number) => void = () => {}
@@ -234,7 +235,7 @@ export struct ReaderPagerSurface {
           onSelect: this.onSelect, onDecodedOriginal: this.onDecodedOriginal,
           onPresented: this.onPresented, onVisible: this.onVisible, onFailed: this.onFailed,
           onRetry: this.onRetry, onNoticeAction: this.onNoticeAction,
-          onTap: this.onTap,
+          onTap: this.onTap, onImageLongPress: this.onImageLongPress,
         })
       } else if (this.snapshot.phase === 'idle' || this.snapshot.phase === 'catalog') {
         LoadingProgress().width(32).height(32)

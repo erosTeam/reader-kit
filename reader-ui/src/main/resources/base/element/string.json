@@ -11,6 +11,8 @@
     { "name": "rkit_save_failed", "value": "图片保存失败" },
     { "name": "rkit_save_partial", "value": "已保存 %d / %d 张图片" },
     { "name": "rkit_more", "value": "更多" },
+    { "name": "rkit_image_actions", "value": "图片操作" },
+    { "name": "rkit_translation_actions", "value": "漫画翻译" },
     { "name": "rkit_image_info", "value": "图片信息" },
     { "name": "rkit_reload_source", "value": "重新加载图片来源" },
     { "name": "rkit_reset_zoom", "value": "重置缩放" },

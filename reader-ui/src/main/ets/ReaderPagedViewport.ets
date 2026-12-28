@@ -181,6 +181,7 @@ export struct ReaderPagedViewport {
   @Param selected: boolean = true
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onTap: (xFraction: number, yFraction: number) => void = () => {}
+  @Param onImageLongPress?: (windowX: number, windowY: number) => boolean
   @Event onInputLockChange: (locked: boolean) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean) => void = () => {}
   @Event onDecodedOriginal: (slotId: number, requestId: number) => void = () => {}
@@ -453,6 +454,22 @@ export struct ReaderPagedViewport {
   private setZoomState(next: ReaderViewportTransform): void {
     const current = this.zoomState
     if (current.scale !== next.scale || current.x !== next.x || current.y !== next.y) this.zoomState = next
+  }
+
+  private imageLongPress(event?: GestureEvent): void {
+    const finger = event?.fingerList.find((value: FingerInfo) => value !== undefined)
+    if (this.onImageLongPress === undefined || finger === undefined || !this.gesturesEnabled() ||
+      !this.tapSequence.allowed() || this.pinching || this.panning || this.zoomAnimating ||
+      this.entryTransition?.pending() === true) return
+    const geometry = this.geometry()
+    const scale = this.zoomState.scale
+    const x = finger.localX - geometry.width / 2 - this.zoomState.x - geometry.contentCenterX
+    const y = finger.localY - geometry.height / 2 - this.zoomState.y
+    if (Math.abs(x) > geometry.contentWidth * scale / 2 || Math.abs(y) > geometry.contentHeight * scale / 2) return
+    if (this.onImageLongPress(finger.globalX, finger.globalY)) {
+      this.tapSequence.suppress()
+      this.tapArbiter.cancel()
+    }
   }
 
   private doubleTapAt(x: number, y: number): void {
@@ -749,6 +766,7 @@ export struct ReaderPagedViewport {
           }
         }
       }),
+      LongPressGesture({ fingers: 1 }).onAction((event?: GestureEvent): void => { this.imageLongPress(event) }),
       PinchGesture({ fingers: 2 })
         .onActionStart((event?: GestureEvent): void => { this.beginPinch(event) })
         .onActionUpdate((event?: GestureEvent): void => { this.updatePinch(event) })

@@ -1,7 +1,7 @@
 import { ReaderImageEffects, ReaderImageEffectsLayer } from './ReaderImageEffects'
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI'
 import { displaySync } from '@kit.ArkGraphics2D'
-import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderFragment, ReaderAssetNotice, ReaderInputPort, ReaderMoveIntent, readerPolicyRotatesPage, readerPagedFrameAspectRatio } from '@reader-kit/core'
+import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderImageMenuTarget, ReaderFragment, ReaderAssetNotice, ReaderInputPort, ReaderMoveIntent, readerPolicyRotatesPage, readerPagedFrameAspectRatio } from '@reader-kit/core'
 import { ReaderContinuousZoomImage } from './ReaderContinuousZoomImage'
 import { ReaderFailurePanel } from './ReaderFailurePanel'
 import { ReaderAssetNoticePanel } from './ReaderAssetNoticePanel'
@@ -101,6 +101,7 @@ export struct ReaderContinuousSurface {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => ReaderTapAction = () => 'none'
+  @Param onImageLongPress?: (x: number, y: number, target: ReaderImageMenuTarget) => boolean
   @Event onRange: (start: number, end: number, topology: number, navigation: number, position?: number) => void = () => {}
   @Event onDecodedOriginal: (slot: number, request: number) => void = () => {}
   @Event onPresented: (slot: number, request: number, success: boolean, width: number, height: number) => void = () => {}
@@ -143,7 +144,7 @@ export struct ReaderContinuousSurface {
               onRange: this.onRange, onDecodedOriginal: this.onDecodedOriginal,
               onPresented: this.onPresented, onVisible: this.onVisible, onFailed: this.onFailed,
               onRetry: this.onRetry, onNoticeAction: this.onNoticeAction,
-              onTap: this.onTap,
+              onTap: this.onTap, onImageLongPress: this.onImageLongPress,
             })
           }, (revision: number): string => `${revision}`)
         }
@@ -188,6 +189,7 @@ struct ReaderContinuousList {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => ReaderTapAction = () => 'none'
+  @Param onImageLongPress?: (x: number, y: number, target: ReaderImageMenuTarget) => boolean
   @Require @Param initialViewportWidth: number
   @Require @Param initialViewportHeight: number
   @Require @Param createdRevision: number
@@ -1031,6 +1033,13 @@ struct ReaderContinuousList {
       active: this.active,
       zoomResetCommand: this.zoomResetCommand?.topologyRevision === this.createdRevision ? this.zoomResetCommand : null,
       onTap: (x: number, y: number): void => this.imageTap(key, x, y),
+      onImageLongPress: this.onImageLongPress === undefined ? undefined :
+        (x: number, y: number, slot: number, request: number): boolean => {
+          if (!this.active || this.disposed || this.moving || this.pendingPosition || this.positionInFlight ||
+            this.snapshot.topologyRevision !== this.createdRevision) return false
+          return this.onImageLongPress?.(x, y,
+            new ReaderImageMenuTarget(key, this.createdRevision, this.snapshot.navigationRevision, slot, request)) ?? false
+        },
       interactionAllowed: !this.pendingPosition && this.fullyVisible &&
         (this.lockedKey.length === 0 || this.lockedKey === key),
       onLock: (identity: string, locked: boolean): void => { this.onImageLock(key, identity, locked) },
@@ -1181,6 +1190,7 @@ struct ReaderContinuousCell {
   @Require @Param active: boolean
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onTap: (windowX: number, windowY: number) => void = () => {}
+  @Param onImageLongPress?: (x: number, y: number, slot: number, request: number) => boolean
   @Require @Param interactionAllowed: boolean
   @Event onLock: (identity: string, locked: boolean) => void = () => {}
   @Event onZoomedChange: (identity: string, zoomed: boolean) => void = () => {}
@@ -1317,7 +1327,7 @@ struct ReaderContinuousCell {
             rotateClockwise: this.rotateClockwise,
             onLock: this.onLock,
             onZoomedChange: this.onZoomedChange,
-            onTap: this.onTap,
+            onTap: this.onTap, onImageLongPress: this.onImageLongPress,
             onDecodedOriginal: (identity: string): void => { this.originalDecoded(identity) },
             onPresented: this.onPresented,
             onFailed: this.onFailed,

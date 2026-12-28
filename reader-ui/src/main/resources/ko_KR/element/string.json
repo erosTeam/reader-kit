@@ -45,6 +45,14 @@
       "value": "더보기"
     },
     {
+      "name": "rkit_image_actions",
+      "value": "이미지 작업"
+    },
+    {
+      "name": "rkit_translation_actions",
+      "value": "만화 번역"
+    },
+    {
       "name": "rkit_image_info",
       "value": "이미지 정보"
     },

@@ -93,6 +93,12 @@ export class ReaderObservedPosition {
   }
 }
 
+/** A long press owns one visible continuous image without changing the reading anchor. */
+export class ReaderImageMenuTarget {
+  constructor(readonly itemKey: string, readonly topology: number, readonly navigation: number,
+    readonly slotId: number, readonly requestId: number) {}
+}
+
 export class ReaderPagedSnapshot {
   nativeCacheDepth: number = 1
   unit: ReaderUnit | null = null
@@ -755,14 +761,39 @@ export class ReaderPagedSession {
       }
     }
   }
+  imageMenuSnapshot(target: ReaderImageMenuTarget): ReaderPagedSnapshot | null {
+    if (!this.active || this.disposed || this.state.phase !== 'ready' || this.state.kind !== 'original' ||
+      this.state.policy.layout !== 'continuous' || this.navigationRevision !== target.navigation ||
+      this.topologyRevision !== target.topology) return null
+    const index = this.displayKeys.indexOf(target.itemKey)
+    if (index < 0 || index < this.continuousStart || index > this.continuousEnd) return null
+    const frame = this.framesAt(index).find((value: ReaderPagedFrame): boolean => value.slotId === target.slotId &&
+      value.asset.assetRequestId === target.requestId && value.asset.phase === 'displayed')
+    const unit = this.continuousRows[index]?.context.unit
+    if (frame === undefined || unit === undefined || frame.part.pageKey === null) return null
+    const value = new ReaderPagedSnapshot()
+    value.phase = 'ready'
+    value.unit = unit.copy()
+    value.policy = this.state.policy.copy()
+    value.anchor = new ReaderReadingAnchor(unit.key, frame.part.pageKey, frame.part.sourceIndex, 0, 0)
+    value.frames = [frame]
+    value.topologyRevision = target.topology
+    value.navigationRevision = target.navigation
+    return value
+  }
+
   async imageInformation(slotId: number, requestId: number, unit: ReaderUnitKey,
-    navigation: number): Promise<ReaderImageInformation | null> {
+    navigation: number, target?: ReaderImageMenuTarget): Promise<ReaderImageInformation | null> {
     const expectedUnit = unit.copy()
     const activity = this.activityEpoch
     const selected = (): boolean => this.active && !this.disposed && this.state.phase === 'ready' &&
-      activity === this.activityEpoch && this.state.kind === 'original' && this.state.unit?.key.equals(expectedUnit) === true &&
-      this.navigationRevision === navigation && this.framesAt(this.state.policy.layout === 'continuous' ? this.continuousSelectedIndex() : this.state.displayIndex)
-        .some((frame: ReaderPagedFrame): boolean => frame.slotId === slotId && frame.asset.assetRequestId === requestId)
+      activity === this.activityEpoch && this.state.kind === 'original' && this.navigationRevision === navigation &&
+      (target !== undefined
+        ? target.slotId === slotId && target.requestId === requestId &&
+          this.imageMenuSnapshot(target)?.unit?.key.equals(expectedUnit) === true
+        : this.state.unit?.key.equals(expectedUnit) === true &&
+          this.framesAt(this.state.policy.layout === 'continuous' ? this.continuousSelectedIndex() : this.state.displayIndex)
+            .some((frame: ReaderPagedFrame): boolean => frame.slotId === slotId && frame.asset.assetRequestId === requestId))
     if (!selected()) return null
     const slot = this.slots.find((value: ReaderPageSlot): boolean => value.id === slotId)
     const information = await slot?.session.imageInformation(requestId) ?? null

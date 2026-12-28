@@ -1,13 +1,13 @@
-import { ReaderUnitKey } from '@reader-kit/core'
+import { ReaderImageMenuTarget, ReaderUnitKey } from '@reader-kit/core'
 import { ReaderHostAction } from './ReaderHostAction'
 
 /** Host-authored overflow actions with one identity-preserving dispatcher. */
 export class ReaderHostActions {
   private readonly values: ReaderHostAction[]
-  private readonly onRequest: (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number) => void
+  private readonly onRequest: (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number, imageTarget?: ReaderImageMenuTarget) => void
 
   constructor(values: ReaderHostAction[],
-    onRequest: (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number) => void) {
+    onRequest: (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number, imageTarget?: ReaderImageMenuTarget) => void) {
     this.values = values.map((value: ReaderHostAction): ReaderHostAction =>
       new ReaderHostAction(value.id, value.label, value.enabled, value.checked, value.busy, value.menuGroup, value.badge))
     this.onRequest = onRequest
@@ -18,7 +18,7 @@ export class ReaderHostActions {
       new ReaderHostAction(value.id, value.label, value.enabled, value.checked, value.busy, value.menuGroup, value.badge))
   }
 
-  request(id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number): void {
-    this.onRequest(id, source.copy(), navigation, sourceIndex)
+  request(id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number, imageTarget?: ReaderImageMenuTarget): void {
+    this.onRequest(id, source.copy(), navigation, sourceIndex, imageTarget)
   }
 }

@@ -6,11 +6,11 @@ import { FrameCallback, UIUtils } from '@kit.ArkUI'
 import { ReaderPagedSession, ReaderPagedSnapshot, ReaderReadingAnchor, ReaderUnitKey, ReaderFragment, ReaderDisplayPolicy, ReaderLayout,
   ReaderVariantPreference, ReaderProcessingPolicy, ReaderProcessingResult, ReaderPage, ReaderTemporaryVariantScope, ReaderTemporaryVariantOverride,
   ReaderInputPort, ReaderMoveIntent, ReaderImageShareTarget,
-  ReaderImageShareController, ReaderPagedFrame, ReaderImageInformation,
+  ReaderImageShareController, ReaderPagedFrame, ReaderImageInformation, ReaderImageMenuTarget,
   ReaderImageSaveController, ReaderImageSaveChoice, ReaderAutoReadController } from '@reader-kit/core'
 import { ReaderPagerCommand, ReaderPagerSurface } from './ReaderPagerSurface'
 import { ReaderContinuousSurface, READER_CONTINUOUS_DEFAULT_TURN_DISTANCE } from './ReaderContinuousSurface'
-import { ReaderChrome, ReaderRuntimePolicyIntent } from './ReaderChrome'
+import { ReaderChrome, ReaderImageMenuRequest, ReaderRuntimePolicyIntent } from './ReaderChrome'
 import { ReaderPageStatus, READER_PERSISTENT_STATUS_BOTTOM_MARGIN_VP } from './ReaderPageStatus'
 import { ENHANCEMENT_STATUS_BUTTON_SIZE } from './ReaderEnhancementStatus'
 import { ReaderThumbnailRail } from './ReaderThumbnailRail'
@@ -206,6 +206,9 @@ export struct ReaderSurface {
   private inputTopology: number = -1
   @Local private touching: boolean = false
   @Local private menuVisible: boolean = false
+  @Local private imageMenuRequest: ReaderImageMenuRequest | null = null
+  private saveImageMenuTarget?: ReaderImageMenuTarget
+  private shareImageMenuTarget?: ReaderImageMenuTarget
   private chromeEpoch: number = 0
   private chromeShowPending: boolean = false
   private chromeHideFadePending: boolean = false
@@ -582,9 +585,13 @@ export struct ReaderSurface {
     // Save and share capture the current page at invocation. Only a pending
     // operation needs live invalidation when the reader moves or goes inactive.
     if (this.shareController.busy()) {
-      this.shareController.update(ReaderImageShareTarget.from(state), this.active)
+      const snapshot = this.mediaSnapshot(state, this.shareImageMenuTarget)
+      this.shareController.update(snapshot === null ? null : ReaderImageShareTarget.from(snapshot), this.active)
     }
-    if (this.saveController.busy()) this.saveController.update(state, this.active)
+    if (this.saveController.busy()) {
+      const snapshot = this.mediaSnapshot(state, this.saveImageMenuTarget)
+      this.saveController.update(snapshot ?? state, this.active && snapshot !== null)
+    }
   }
 
   private flushSaveFeedback(): void {
@@ -593,12 +600,37 @@ export struct ReaderSurface {
     this.saveFeedback = null
   }
 
-  private async saveImage(choice: ReaderImageSaveChoice): Promise<void> {
+  private mediaSnapshot(state: ReaderPagedSnapshot, target?: ReaderImageMenuTarget): ReaderPagedSnapshot | null {
+    return target === undefined ? state : this.session.imageMenuSnapshot(target)
+  }
+
+  private openImageMenu(windowX: number, windowY: number, target?: ReaderImageMenuTarget): boolean {
+    if (!this.active || this.closing || this.chromeCloseRequested || this.menuVisible || this.tapZonePreviewVisible ||
+      this.informationBusy || this.shareBusy || this.saveBusy || this.previewIndex >= 0 ||
+      this.state.originalPreparing || this.state.phase !== 'ready' ||
+      (this.mediaActions === null && !this.session.informationSupported() && this.hostActions === null) ||
+      (target !== undefined && this.session.imageMenuSnapshot(target) === null)) return false
+    const context = this.getUIContext()
+    const rect = context.getComponentUtils().getRectangleById('rkit-reading-surface')
+    const x = windowX - context.px2vp(rect.windowOffset.x)
+    const y = windowY - context.px2vp(rect.windowOffset.y)
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 ||
+      x >= context.px2vp(rect.size.width) || y >= context.px2vp(rect.size.height)) return false
+    this.imageMenuRequest = new ReaderImageMenuRequest(x, y, target)
+    return true
+  }
+
+  private async saveImage(choice: ReaderImageSaveChoice, target?: ReaderImageMenuTarget): Promise<void> {
     const host = this.mediaActions?.imageSave ?? null
     if (host === null || !this.active || this.closing || this.chromeCloseRequested ||
-      this.shareBusy || this.informationBusy || this.session.snapshot().originalPreparing || this.previewIndex >= 0) return
-    this.saveController.update(this.session.snapshot(), this.active)
+      this.saveBusy || this.shareBusy || this.informationBusy || this.previewIndex >= 0) return
+    const state = this.session.snapshot()
+    const snapshot = this.mediaSnapshot(state, target)
+    if (snapshot === null || state.originalPreparing) return
+    this.saveImageMenuTarget = target
+    this.saveController.update(snapshot, this.active)
     const result = await this.saveController.save(host, choice)
+    this.saveImageMenuTarget = undefined
     if (this.chromeDisposed) return
     if (result.outcome === 'failed') this.saveFeedback = $r('app.string.rkit_save_failed')
     else if (result.outcome === 'completed') {
@@ -611,12 +643,17 @@ export struct ReaderSurface {
     this.flushSaveFeedback()
   }
 
-  private async shareImage(): Promise<void> {
+  private async shareImage(target?: ReaderImageMenuTarget): Promise<void> {
     const host = this.mediaActions?.imageShare ?? null
     if (host === null || !this.active || this.previewIndex >= 0 || this.menuVisible || this.informationBusy || this.saveBusy ||
-      this.session.snapshot().originalPreparing) return
-    this.shareController.update(ReaderImageShareTarget.from(this.session.snapshot()), this.active)
+      this.shareBusy) return
+    const state = this.session.snapshot()
+    const snapshot = this.mediaSnapshot(state, target)
+    if (snapshot === null || state.originalPreparing) return
+    this.shareImageMenuTarget = target
+    this.shareController.update(ReaderImageShareTarget.from(snapshot), this.active)
     const outcome = await this.shareController.share(host)
+    this.shareImageMenuTarget = undefined
     if (outcome === 'failed' && this.active) {
       this.getUIContext().getPromptAction().showToast({ message: $r('app.string.rkit_share_failed') })
     }
@@ -761,16 +798,16 @@ export struct ReaderSurface {
       frame.asset.variant === 'enhanced')
   }
 
-  private async showInformation(frame: ReaderPagedFrame): Promise<void> {
+  private async showInformation(frame: ReaderPagedFrame, target?: ReaderImageMenuTarget): Promise<void> {
     const state = this.session.snapshot()
-    const unit = state.unit?.key.copy() ?? null
+    const unit = this.mediaSnapshot(state, target)?.unit?.key.copy() ?? null
     if (!this.active || this.informationBusy || this.shareBusy || this.saveBusy || this.session.snapshot().originalPreparing ||
       this.previewIndex >= 0 || unit === null) return
     const epoch = ++this.informationEpoch
     console.info(`[ReaderSurface] information_request source=${frame.part.sourceIndex} slot=${frame.slotId} request=${frame.asset.assetRequestId}`)
     this.informationNavigation = state.navigationRevision
     this.informationBusy = true
-    const value = await this.session.imageInformation(frame.slotId, frame.asset.assetRequestId, unit, state.navigationRevision)
+    const value = await this.session.imageInformation(frame.slotId, frame.asset.assetRequestId, unit, state.navigationRevision, target)
     if (epoch !== this.informationEpoch) return
     if (!this.active || this.session.snapshot().navigationRevision !== state.navigationRevision) {
       this.informationBusy = false
@@ -1219,6 +1256,8 @@ export struct ReaderSurface {
             onContinuationRetry: (key: string, topology: number, navigation: number): void => {
               this.session.retryContinuousContinuation(key, topology, navigation)
             },
+            onImageLongPress: !this.chromeAppearance.compactMoreActions ? undefined :
+              (x: number, y: number, target: ReaderImageMenuTarget): boolean => this.openImageMenu(x, y, target),
             onTap: (x: number, y: number): ReaderTapAction => {
               const action = this.pageTap(x, y)
               if (this.autoScrollSpeed > 0 && (action === 'next' || action === 'previous')) this.onAutoScrollStop()
@@ -1267,6 +1306,8 @@ export struct ReaderSurface {
             onBoundary: (direction: 'previous' | 'next', topology: number, navigation: number): void => {
               this.requestBoundaryChapter(direction, topology, navigation)
             },
+            onImageLongPress: !this.chromeAppearance.compactMoreActions ? undefined :
+              (x: number, y: number): boolean => this.openImageMenu(x, y),
             onTap: (x: number, y: number): void => { this.pageTap(x, y) },
             onPrepareTarget: (index: number, topology: number, navigation: number,
               adjacentEdge?: 'retire-spare' | 'prepare'): void => {
@@ -1335,6 +1376,9 @@ export struct ReaderSurface {
           this.HostTitleControl(params)
         },
         snapshot: this.state, active: this.active, visible: this.chromeShown(),
+        imageMenuRequest: this.imageMenuRequest,
+        resolveImageMenuTarget: (target: ReaderImageMenuTarget): ReaderPagedSnapshot | null =>
+          this.session.imageMenuSnapshot(target),
         thumbnailRailMounted: this.thumbnailRailMounted(),
         thumbnailRailExpanded: this.thumbnailRailExpanded(),
         thumbnailRailHeight: 156,
@@ -1368,8 +1412,9 @@ export struct ReaderSurface {
         externalOpenAvailable: this.externalOpen !== null,
         onExternalOpen: (source: ReaderUnitKey): void => { this.externalOpen?.request(source) },
         hostActions: this.hostActions?.items() ?? [],
-        onHostAction: (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number): void => {
-          this.hostActions?.request(id, source, navigation, sourceIndex)
+        onHostAction: (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number,
+          target?: ReaderImageMenuTarget): void => {
+          this.hostActions?.request(id, source, navigation, sourceIndex, target)
         },
         hostCenterActionAvailable: this.centerAction !== null,
         hostCenterActionLabel: this.centerAction?.label ?? '',
@@ -1383,7 +1428,7 @@ export struct ReaderSurface {
         },
         onAutoRead: (): void => { this.toggleAutoRead() },
         onSetAutoRead: (enabled: boolean): void => { this.setAutoRead(enabled) },
-        onSave: (choice: ReaderImageSaveChoice): void => { void this.saveImage(choice) },
+        onSave: (choice: ReaderImageSaveChoice, target?: ReaderImageMenuTarget): void => { void this.saveImage(choice, target) },
         informationBusy: this.informationBusy,
         informationPreparing: this.informationBusy && !this.informationPresented,
         informationAvailable: this.session.informationSupported(),
@@ -1393,8 +1438,8 @@ export struct ReaderSurface {
           itemKey: string): void => {
           void this.session.reloadItem(topology, navigation, itemKey, frame.slotId, frame.asset.requestId)
         },
-        onInformation: (frame: ReaderPagedFrame): void => { void this.showInformation(frame) },
-        onShare: (): void => { void this.shareImage() },
+        onInformation: (frame: ReaderPagedFrame, target?: ReaderImageMenuTarget): void => { void this.showInformation(frame, target) },
+        onShare: (target?: ReaderImageMenuTarget): void => { void this.shareImage(target) },
         onMenuVisible: (visible: boolean): void => {
           this.menuVisible = visible; this.reportInteractionBusy(); this.syncAutoRead()
         },
