@@ -63,6 +63,20 @@ class ReaderSliderMaterial implements AttributeModifier<SliderAttribute> {
 const PLAIN_SLIDER = new ReaderSliderMaterial(true)
 const SYSTEM_SLIDER = new ReaderSliderMaterial(false)
 
+class ReaderSubmenuSurface implements AttributeModifier<MenuAttribute> {
+  private readonly options: MenuOptions
+
+  constructor(options: MenuOptions) {
+    this.options = options
+  }
+
+  applyNormalAttribute(menu: MenuAttribute): void {
+    menu.backgroundColor(this.options.backgroundColor)
+    menu.backgroundBlurStyle(this.options.backgroundBlurStyle)
+    if (deviceInfo.apiAvailable('26.0.0')) menu.systemMaterial(this.options.systemMaterial)
+  }
+}
+
 class ReaderChromeFadeFrame extends FrameCallback {
   private readonly run: () => void
   constructor(run: () => void) {
@@ -533,7 +547,7 @@ export struct ReaderChrome {
           .id(`rkit-info-source-${frame.part.sourceIndex}`)
           .onClick((): void => { this.selectInformation(frame) })
       }, (frame: ReaderPagedFrame): string => `${frame.slotId}`)
-    }.backgroundColor(this.appearance.submenuBackground)
+    }.attributeModifier(this.submenuSurface())
   }
 
   @Builder
@@ -546,7 +560,7 @@ export struct ReaderChrome {
           .id(`rkit-reload-source-${frame.part.sourceIndex}`)
           .onClick((): void => { this.selectReload(frame) })
       }, (frame: ReaderPagedFrame): string => `${frame.slotId}`)
-    }.backgroundColor(this.appearance.submenuBackground)
+    }.attributeModifier(this.submenuSurface())
   }
 
   private menuSaveTarget(choice: ReaderImageSaveChoice): ReaderImageSaveTarget | null {
@@ -584,7 +598,7 @@ export struct ReaderChrome {
         .onClick((): void => { this.selectMoreSave('right') })
       MenuItem({ content: $r('app.string.rkit_save_both') }).enabled(this.menuSaveTarget('both') !== null)
         .onClick((): void => { this.selectMoreSave('both') })
-    }.backgroundColor(this.appearance.submenuBackground)
+    }.attributeModifier(this.submenuSurface())
   }
 
   @Builder
@@ -743,7 +757,7 @@ export struct ReaderChrome {
   private ImageActionSubmenu() {
     Menu() {
       this.ImageActionItems()
-    }.fontColor(this.moreMenuTextColor).backgroundColor(this.appearance.submenuBackground)
+    }.fontColor(this.moreMenuTextColor).attributeModifier(this.submenuSurface())
       .subMenuExpandingMode(SubMenuExpandingMode.STACK_EXPAND)
   }
 
@@ -758,7 +772,7 @@ export struct ReaderChrome {
   private TranslationMenu() {
     Menu() {
       this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'translation'))
-    }.fontColor(this.moreMenuTextColor).backgroundColor(this.appearance.submenuBackground)
+    }.fontColor(this.moreMenuTextColor).attributeModifier(this.submenuSurface())
   }
 
   private hasChapterJump(): boolean {
@@ -772,7 +786,7 @@ export struct ReaderChrome {
         this.MoreChapterActions()
       }
       this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'chapter'))
-    }.fontColor(this.moreMenuTextColor).backgroundColor(this.appearance.submenuBackground)
+    }.fontColor(this.moreMenuTextColor).attributeModifier(this.submenuSurface())
   }
 
   @Builder
@@ -837,6 +851,15 @@ export struct ReaderChrome {
         new uiMaterial.ImmersiveMaterial({ style: uiMaterial.ImmersiveStyle.THICK })
     }
     return options
+  }
+
+  private submenuSurface(): ReaderSubmenuSurface | undefined {
+    // Native child menus have their own surface. Resolve the host's policy
+    // for each child instead of painting a card over the backdrop.
+    const options = this.appearance.resolveMenuOptions?.({})
+    if (options !== undefined) return new ReaderSubmenuSurface(options)
+    const backgroundColor = this.appearance.submenuBackground
+    return backgroundColor === undefined ? undefined : new ReaderSubmenuSurface({ backgroundColor })
   }
 
   @Builder
