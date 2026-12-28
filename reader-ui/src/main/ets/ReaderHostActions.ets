@@ -19,6 +19,7 @@ export class ReaderHostActions {
   }
 
   request(id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number, imageTarget?: ReaderImageMenuTarget): void {
-    this.onRequest(id, source.copy(), navigation, sourceIndex, imageTarget)
+    if (imageTarget === undefined) this.onRequest(id, source.copy(), navigation, sourceIndex)
+    else this.onRequest(id, source.copy(), navigation, sourceIndex, imageTarget)
   }
 }

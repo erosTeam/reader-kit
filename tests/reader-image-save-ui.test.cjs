@@ -21,7 +21,7 @@ function methods(file,names) {
   return context.exports.Subject
 }
 const Chrome=methods('ReaderChrome',['saveTarget','saveTargetsCurrent','openSave','selectSave','onSnapshotChanged','cancelSeek'])
-const Surface=methods('ReaderSurface',['saveImage','flushSaveFeedback','shareImage','showInformation','aboutToDisappear','requestClose','onClosingChanged'])
+const Surface=methods('ReaderSurface',['saveImage','mediaSnapshot','flushSaveFeedback','shareImage','showInformation','aboutToDisappear','requestClose','onClosingChanged'])
 const tick=()=>new Promise(r=>setImmediate(r))
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
 async function realSession() {

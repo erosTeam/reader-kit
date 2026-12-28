@@ -20,7 +20,8 @@ function methods(file, names) {
   return context.exports.Subject
 }
 const Chrome = methods('ReaderChrome', ['canOriginal', 'originalTargetsCurrent', 'openOriginal', 'selectOriginal',
-  'informationFrames', 'currentInformationFrame', 'selectInformation'])
+  'informationFrames', 'currentInformationFrame', 'selectInformation', 'openMenu', 'menuImageTarget',
+  'menuImageSnapshot', 'menuTargetCurrent', 'dismissActionMenu'])
 const Surface = methods('ReaderSurface', ['selectOriginal'])
 const tick = () => new Promise(resolve => setImmediate(resolve))
 async function fixture() {
@@ -34,7 +35,7 @@ async function fixture() {
   session.setPolicy(policy); session.setViewportActive(true); await session.open(key); await tick()
   session.snapshot().frames.forEach(f => session.reportPresentation(f.slotId, f.asset.assetRequestId, true))
   const chrome = new Chrome(), surface = new Surface(), calls = [], toasts = []
-  Object.assign(chrome, { active: true, snapshot: session.snapshot(), onOriginal: (...args) => calls.push(args) })
+  Object.assign(chrome, { active: true, appearance: {}, snapshot: session.snapshot(), onOriginal: (...args) => calls.push(args) })
   Object.assign(surface, { session, active: true, previewIndex: -1,
     getUIContext: () => ({ getPromptAction: () => ({ showToast: value => toasts.push(value.message) }) }) })
   return { session, provider, chrome, surface, calls, toasts }
@@ -77,15 +78,18 @@ test('information choice follows current decode and retry facts, not its retaine
   f.chrome.snapshot = f.session.snapshot()
   const current = f.chrome.snapshot.frames[0]
   current.asset.informationAvailable = true
+  f.chrome.openMenu(false)
   f.chrome.selectInformation(captured)
   assert.equal(selected[0], current)
   assert.notEqual(selected[0].asset.assetRequestId, captured.asset.assetRequestId)
   const retry = new core.ReaderPagedFrame(current.slotId, current.part, current.asset)
   retry.asset.assetRequestId++; retry.asset.requestId++
   f.chrome.snapshot.frames = [retry]
+  f.chrome.openMenu(false)
   f.chrome.selectInformation(captured)
   assert.equal(selected[1], retry)
   f.chrome.snapshot.frames = []
+  f.chrome.openMenu(false)
   f.chrome.selectInformation(captured)
   assert.equal(selected.length, 2)
   assert.equal(f.chrome.currentInformationFrame(captured.slotId), undefined)

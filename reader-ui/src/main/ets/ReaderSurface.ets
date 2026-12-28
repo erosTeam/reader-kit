@@ -1414,7 +1414,8 @@ export struct ReaderSurface {
         hostActions: this.hostActions?.items() ?? [],
         onHostAction: (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number,
           target?: ReaderImageMenuTarget): void => {
-          this.hostActions?.request(id, source, navigation, sourceIndex, target)
+          if (target === undefined) this.hostActions?.request(id, source, navigation, sourceIndex)
+          else this.hostActions?.request(id, source, navigation, sourceIndex, target)
         },
         hostCenterActionAvailable: this.centerAction !== null,
         hostCenterActionLabel: this.centerAction?.label ?? '',
