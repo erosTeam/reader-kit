@@ -690,7 +690,7 @@ export struct ReaderChrome {
 
   private hostActionEnabled(action: ReaderHostAction): boolean {
     return action.enabled && !action.busy && this.menuTargetCurrent() &&
-      (action.menuGroup !== 'page' || !this.appearance.compactMoreActions || this.menuSaveTarget('current') !== null ||
+      (!this.isImageMenuAction(action) || !this.appearance.compactMoreActions || this.menuSaveTarget('current') !== null ||
         this.menuSaveTarget('left') !== null || this.menuSaveTarget('right') !== null)
   }
 
@@ -735,8 +735,9 @@ export struct ReaderChrome {
       this.SaveImageAction()
       this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page'))
       this.ShareImageAction()
+      this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page-secondary'))
       this.ImageInformationAction()
-    }.fontColor(this.moreMenuTextColor).subMenuExpandingMode(SubMenuExpandingMode.STACK_EXPAND)
+    }.fontColor(this.moreMenuTextColor)
   }
 
   @Builder
@@ -755,12 +756,16 @@ export struct ReaderChrome {
     this.ReaderUtilityActions()
   }
 
+  private isImageMenuAction(action: ReaderHostAction): boolean {
+    return action.menuGroup === 'page' || action.menuGroup === 'page-secondary'
+  }
+
   @Builder
   private MoreMenu() {
     Menu() {
       if (this.appearance.compactMoreActions) {
         if (this.informationAvailable || this.saveAvailable || this.shareAvailable ||
-          this.hostActions.some((action: ReaderHostAction): boolean => action.menuGroup === 'page')) {
+          this.hostActions.some((action: ReaderHostAction): boolean => this.isImageMenuAction(action))) {
           MenuItem({ content: $r('app.string.rkit_image_actions'), builder: this.ImageActionMenu })
         }
         if (this.hostActions.some((action: ReaderHostAction): boolean => action.menuGroup === 'translation')) {
@@ -769,7 +774,7 @@ export struct ReaderChrome {
         this.ReloadSourceAction()
         this.ReaderUtilityActions()
         this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) =>
-          action.menuGroup !== 'page' && action.menuGroup !== 'translation'))
+          !this.isImageMenuAction(action) && action.menuGroup !== 'translation'))
       } else if (this.appearance.groupMoreActions === true) {
         MenuItemGroup() {
           this.LegacyImageActions()
@@ -789,8 +794,7 @@ export struct ReaderChrome {
         this.MoreHostActions(this.hostActions)
         this.MoreChapterActions()
       }
-    }.fontColor(this.moreMenuTextColor).subMenuExpandingMode(this.appearance.compactMoreActions
-      ? SubMenuExpandingMode.STACK_EXPAND : SubMenuExpandingMode.SIDE_EXPAND)
+    }.fontColor(this.moreMenuTextColor)
   }
 
   private menuOptions(options: MenuOptions): MenuOptions {
@@ -894,6 +898,12 @@ export struct ReaderChrome {
   private chapterControlEnabled(direction: 'previous' | 'next'): boolean {
     return this.active && !this.chapterNavigationBusy && this.snapshot.phase === 'ready' &&
       (direction === 'previous' ? this.snapshot.canPreviousUnit : this.snapshot.canNextUnit)
+  }
+
+  private controlRowPadding(): number {
+    // Make room for both chapter buttons without reducing their touch targets.
+    return this.appearance.compactMoreActions && this.chapterNavigationAvailable
+      ? Math.max(0, this.appearance.controlsPadding - 12) : this.appearance.controlsPadding
   }
 
   @Builder
@@ -1163,7 +1173,7 @@ export struct ReaderChrome {
               }))
           }
         }.width('100%').height(this.appearance.controlsHeight > 0 ? this.appearance.controlsHeight : undefined)
-          .padding({ left: this.appearance.controlsPadding, right: this.appearance.controlsPadding })
+          .padding({ left: this.controlRowPadding(), right: this.controlRowPadding() })
           .alignItems(VerticalAlign.Center)
         }.width('100%').height(this.bottomInset + this.appearance.bottomHeight)
           .padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset + 8 })

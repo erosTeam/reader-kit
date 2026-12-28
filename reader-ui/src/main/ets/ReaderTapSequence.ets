@@ -1,5 +1,7 @@
 /** A small finger travel is still a tap; anything more is a drag/pinch/pan tail. */
 export const READER_TAP_MOVE_TOLERANCE: number = 8
+// ArkUI can give Image's drag recognizer priority at the default 500 ms.
+export const READER_IMAGE_LONG_PRESS_MS: number = 420
 
 /**
  * A tap belongs to a fresh single-pointer sequence that never moved past the tap

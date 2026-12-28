@@ -343,6 +343,9 @@ export struct ReaderContinuousZoomImage {
       this.publishZoomed()
       if (this.imageTransform.zoomed()) this.log('reflow')
     })
+    .onGestureJudgeBegin((info: GestureInfo): GestureJudgeResult =>
+      info.type === GestureControl.GestureType.LONG_PRESS_GESTURE && this.onImageLongPress === undefined
+        ? GestureJudgeResult.REJECT : GestureJudgeResult.CONTINUE)
     .gesture(GestureGroup(GestureMode.Parallel,
       TapGesture({ count: 1 }).onAction((event?: GestureEvent): void => {
         const location = event?.tapLocation
@@ -354,7 +357,7 @@ export struct ReaderContinuousZoomImage {
             this.doubleTapEnabled, this.doubleTapIntervalMs)
         }
       }),
-      LongPressGesture({ fingers: 1 }).onAction((event?: GestureEvent): void => { this.imageLongPress(event) }),
+      LongPressGesture({ fingers: 1, duration: READER_IMAGE_LONG_PRESS_MS }).onAction((event?: GestureEvent): void => { this.imageLongPress(event) }),
       PinchGesture({ fingers: 2 })
         .onActionStart((event?: GestureEvent): void => { this.beginPinch(event) })
         .onActionUpdate((event?: GestureEvent): void => { this.updatePinch(event) })

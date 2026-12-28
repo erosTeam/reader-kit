@@ -755,6 +755,9 @@ export struct ReaderPagedViewport {
         this.setZoomState(this.zoomState.zoomed() ? this.zoomState.settled(this.geometry()) : this.pageStart())
       }
     })
+    .onGestureJudgeBegin((info: GestureInfo): GestureJudgeResult =>
+      info.type === GestureControl.GestureType.LONG_PRESS_GESTURE && this.onImageLongPress === undefined
+        ? GestureJudgeResult.REJECT : GestureJudgeResult.CONTINUE)
     .gesture(GestureGroup(GestureMode.Parallel,
       TapGesture({ count: 1 }).onAction((event?: GestureEvent): void => {
         if (this.active && this.selected && !this.pinching && this.tapSequence.allowed() && event !== undefined) {
@@ -766,7 +769,7 @@ export struct ReaderPagedViewport {
           }
         }
       }),
-      LongPressGesture({ fingers: 1 }).onAction((event?: GestureEvent): void => { this.imageLongPress(event) }),
+      LongPressGesture({ fingers: 1, duration: READER_IMAGE_LONG_PRESS_MS }).onAction((event?: GestureEvent): void => { this.imageLongPress(event) }),
       PinchGesture({ fingers: 2 })
         .onActionStart((event?: GestureEvent): void => { this.beginPinch(event) })
         .onActionUpdate((event?: GestureEvent): void => { this.updatePinch(event) })
