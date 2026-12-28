@@ -204,8 +204,8 @@ export struct ReaderSurface {
   private inputConnection: number = 0
   private inputLocked: boolean = false
   private inputTopology: number = -1
-  private touching: boolean = false
-  private menuVisible: boolean = false
+  @Local private touching: boolean = false
+  @Local private menuVisible: boolean = false
   private chromeEpoch: number = 0
   private chromeShowPending: boolean = false
   private chromeHideFadePending: boolean = false
@@ -1203,7 +1203,7 @@ export struct ReaderSurface {
             snapshot: this.state, active: this.active,
             autoScrollSpeed: this.autoScrollSpeed,
             autoScrollPaused: this.menuVisible || this.touching || this.shareBusy || this.saveBusy || this.informationBusy ||
-              this.previewIndex >= 0 || this.inputLocked || this.tapZonePreviewVisible,
+              this.previewIndex >= 0 || this.tapZonePreviewVisible,
             onAutoScrollStop: this.onAutoScrollStop,
             zoomResetCommand: this.zoomResetCommand,
             entryTransition: this.entryTransition,

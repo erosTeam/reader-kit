@@ -1,5 +1,6 @@
 import { ReaderImageEffects, ReaderImageEffectsLayer } from './ReaderImageEffects'
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI'
+import { displaySync } from '@kit.ArkGraphics2D'
 import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderFragment, ReaderAssetNotice, ReaderInputPort, ReaderMoveIntent, readerPolicyRotatesPage, readerPagedFrameAspectRatio } from '@reader-kit/core'
 import { ReaderContinuousZoomImage } from './ReaderContinuousZoomImage'
 import { ReaderFailurePanel } from './ReaderFailurePanel'
@@ -75,12 +76,6 @@ class ReaderContinuousAfterLayout extends FrameCallback {
   private action: () => void
   constructor(action: () => void) { super(); this.action = action }
   onIdle(_remaining: number): void { this.action() }
-}
-
-class ReaderContinuousScrollFrame extends FrameCallback {
-  private readonly action: (time: number) => void
-  constructor(action: (time: number) => void) { super(); this.action = action }
-  onFrame(time: number): void { this.action(time) }
 }
 
 /** Continuous layout only. Host navigation, commands and resource ownership stay outside. */
@@ -218,23 +213,31 @@ struct ReaderContinuousList {
   @Local private renderReady: boolean = false
   @Local private renderCacheDepth: number = 1
   private scroller: ListScroller = new ListScroller()
-  private autoFramePending: boolean = false
+  private autoScrollFrames: displaySync.DisplaySync | null = null
   private autoFrameTime: number = 0
 
   @Monitor('autoScrollSpeed', 'autoScrollPaused', 'active')
   private syncAutoScroll(): void {
-    if (!this.active || this.autoScrollPaused || this.autoScrollSpeed <= 0) {
-      this.autoFrameTime = 0
+    if (!this.active || this.disposed || this.horizontal() || this.autoScrollPaused || this.autoScrollSpeed <= 0) {
+      this.stopAutoScrollFrames()
       return
     }
-    if (this.autoFramePending || this.disposed || this.horizontal()) return
-    this.autoFramePending = true
-    this.getUIContext().postFrameCallback(new ReaderContinuousScrollFrame((time: number): void => {
-      this.autoFramePending = false
-      if (!this.active || this.disposed || this.horizontal() || this.autoScrollPaused || this.autoScrollSpeed <= 0) return
-      this.advanceAutoScroll(time)
-      this.syncAutoScroll()
-    }))
+    if (this.autoScrollFrames !== null) return
+    const frames = displaySync.create()
+    this.autoScrollFrames = frames
+    frames.on('frame', (info: displaySync.IntervalInfo): void => {
+      if (this.autoScrollFrames === frames) this.advanceAutoScroll(info.timestamp)
+    })
+    frames.start()
+  }
+
+  private stopAutoScrollFrames(): void {
+    const frames = this.autoScrollFrames
+    this.autoScrollFrames = null
+    this.autoFrameTime = 0
+    if (frames === null) return
+    frames.stop()
+    frames.off('frame')
   }
 
   private advanceAutoScroll(time: number): void {
@@ -449,6 +452,7 @@ struct ReaderContinuousList {
 
   aboutToDisappear(): void {
     this.disposed = true
+    this.stopAutoScrollFrames()
     this.displayedRows.clear()
     this.input?.disconnect(this.inputConnection)
     this.positionTarget = -1
