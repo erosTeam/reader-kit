@@ -97,6 +97,8 @@ export struct ReaderSurface {
   @Param autoReadPolicy: ReaderAutoReadPolicy | null = null
   /** A host mode change can stop the current timer without changing its policy. */
   @Param autoReadStopRevision: number = 0
+  @Param autoScrollSpeed: number = 0
+  @Event onAutoScrollStop: () => void = () => {}
   @Param pageTurnAnimation: boolean = false
   /** Opt in after the host has verified fit and native-detail zoom on its devices. */
   @Param fitPagedImageDecode: boolean = false
@@ -224,6 +226,7 @@ export struct ReaderSurface {
       navigation !== this.state.navigationRevision) return
     if (this.zoomed === zoomed) return
     this.zoomed = zoomed
+    if (zoomed && this.autoScrollSpeed > 0) this.onAutoScrollStop()
     if (this.inputLocked) this.reportInteractionBusy()
   }
 
@@ -1031,7 +1034,10 @@ export struct ReaderSurface {
 
   private requestMove(intent: ReaderMoveIntent, continuousViewport: boolean = true): boolean {
     const before = this.session.snapshot()
-    if (continuousViewport && before.policy.layout === 'continuous') return this.continuousInput.move(intent)
+    if (continuousViewport && before.policy.layout === 'continuous') {
+      if (this.autoScrollSpeed > 0) this.onAutoScrollStop()
+      return this.continuousInput.move(intent)
+    }
     // The automatic reader retains its own stop behavior. An explicit hardware
     // command can report the same exhausted pager edge as a tap or touch swipe.
     if (continuousViewport && intent === 'next' && before.policy.layout !== 'continuous' &&
@@ -1195,6 +1201,10 @@ export struct ReaderSurface {
             pageGap: this.pageGap, pageTurnAnimation: this.pageTurnAnimation, input: this.continuousInput,
             webtoonWidthRatio: this.webtoonWidthRatio, webtoonTurnDistanceRatio: this.webtoonTurnDistanceRatio,
             snapshot: this.state, active: this.active,
+            autoScrollSpeed: this.autoScrollSpeed,
+            autoScrollPaused: this.menuVisible || this.touching || this.shareBusy || this.saveBusy || this.informationBusy ||
+              this.previewIndex >= 0 || this.inputLocked || this.tapZonePreviewVisible,
+            onAutoScrollStop: this.onAutoScrollStop,
             zoomResetCommand: this.zoomResetCommand,
             entryTransition: this.entryTransition,
             onInputLockChange: (locked: boolean, topology: number): void => { this.reportInputLock(locked, topology) },
@@ -1209,7 +1219,11 @@ export struct ReaderSurface {
             onContinuationRetry: (key: string, topology: number, navigation: number): void => {
               this.session.retryContinuousContinuation(key, topology, navigation)
             },
-            onTap: (x: number, y: number): ReaderTapAction => this.pageTap(x, y),
+            onTap: (x: number, y: number): ReaderTapAction => {
+              const action = this.pageTap(x, y)
+              if (this.autoScrollSpeed > 0 && (action === 'next' || action === 'previous')) this.onAutoScrollStop()
+              return action
+            },
             onRange: (start: number, end: number, topology: number, navigation: number, position?: number): void => {
               this.session.setContinuousRange(start, end, topology, navigation, position)
             },

@@ -1928,6 +1928,29 @@ test('continuous adjacent chapters share one topology and advance only from real
 })
 
 
+test('changing chapter eligibility replaces a preloaded neighbor and keeps the selected pixels and offset', async () => {
+  const { session, key, catalog } = setup({ count: 1 })
+  session.setPolicy(policy({ layout: 'continuous' })); session.setNeighborPreload(true)
+  await session.open(key); await tick(); await tick()
+  const before = session.snapshot()
+  const original = before.frames[0]
+  assert.equal(before.continuousPage(1).unit.unit, 'B')
+  decode(session, original)
+  session.setContinuousRange(0, 0, before.topologyRevision, before.navigationRevision, 0)
+  assert.equal(session.reportContinuousVisible(before.topologyRevision, before.navigationRevision, before.displayKeys[0],
+    original.slotId, original.asset.assetRequestId, .5, .65), true)
+  catalog.adjacent = (unit, direction) => direction === 'next' && unit.key.unit === 'A'
+    ? new ReaderUnitKey('source', 'work', 'C') : null
+  session.refreshAdjacency(true)
+  await tick(); await tick()
+  const after = session.snapshot()
+  assert.equal(after.anchor.y, .65)
+  assert.equal(after.frames[0].asset.assetRequestId, original.asset.assetRequestId)
+  assert.equal(after.continuousPage(1, true).unit.unit, 'C')
+  assert.notEqual(after.navigationRevision, before.navigationRevision)
+  session.close()
+})
+
 test('continuous end is returned only for a current forward attempt still at the last row', async () => {
   const { session, key, catalog } = setup({ count: 3 })
   catalog.adjacent = () => null

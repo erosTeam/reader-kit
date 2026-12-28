@@ -39,6 +39,36 @@ const Chrome = evaluate(`export class Chrome {
 const sourceClass = astClass(listSource, 'ReaderContinuousIndexSource').cls.getText()
 const IndexSource = evaluate(sourceClass.replace('class ReaderContinuousIndexSource', 'export class ReaderContinuousIndexSource')).ReaderContinuousIndexSource
 
+test('vertical auto-scroll uses elapsed time and stops at the last row of the current chapter', () => {
+  const { List } = evaluate(`export class List {
+    ${methods(listSource, 'ReaderContinuousList', ['advanceAutoScroll'])}
+  }`)
+  const list = new List()
+  const moves = []
+  let bottom = 845
+  let stops = 0
+  Object.assign(list, {
+    autoFrameTime: 0, autoScrollSpeed: 100, pendingPosition: false, fullyVisible: true,
+    lockedKey: '', zoomedKey: '', leadingCatalogRows: 1, first: 4, last: 6,
+    viewportExtent: () => 800, itemStart: rect => rect.y, itemExtent: rect => rect.height,
+    snapshot: { unit: { pageCount: 4 }, continuousIndex: 4, displayIndex: 2,
+      frames: [{ asset: { hasDisplayedPixels: () => true } }] },
+    scroller: {
+      getItemRect(index) { assert.equal(index, 6); return { y: bottom - 500, height: 500 } },
+      scrollBy(x, y) { moves.push([x, y]); bottom -= y },
+    },
+    onAutoScrollStop() { stops++ },
+  })
+  list.advanceAutoScroll(100_000_000)
+  list.advanceAutoScroll(120_000_000)
+  assert.deepEqual(moves, [[0, 2]])
+  bottom = 801
+  list.advanceAutoScroll(140_000_000)
+  assert.deepEqual(moves, [[0, 2], [0, 1]])
+  list.advanceAutoScroll(160_000_000)
+  assert.equal(stops, 1)
+})
+
 // The native boundary is intentionally virtual: scrollToIndex is a request, a
 // later layout applies it against native keys, and frame/timer queues are independent.
 // No onWillScroll is manufactured for an unanimated scrollToIndex (per ArkUI).

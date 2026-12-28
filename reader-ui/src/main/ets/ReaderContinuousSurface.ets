@@ -77,6 +77,12 @@ class ReaderContinuousAfterLayout extends FrameCallback {
   onIdle(_remaining: number): void { this.action() }
 }
 
+class ReaderContinuousScrollFrame extends FrameCallback {
+  private readonly action: (time: number) => void
+  constructor(action: (time: number) => void) { super(); this.action = action }
+  onFrame(time: number): void { this.action(time) }
+}
+
 /** Continuous layout only. Host navigation, commands and resource ownership stay outside. */
 @ComponentV2
 export struct ReaderContinuousSurface {
@@ -93,6 +99,9 @@ export struct ReaderContinuousSurface {
   @Param entryTransition: ReaderEntryTransition | null = null
   @Require @Param snapshot: ReaderPagedSnapshot
   @Require @Param active: boolean
+  @Param autoScrollSpeed: number = 0
+  @Param autoScrollPaused: boolean = false
+  @Event onAutoScrollStop: () => void = () => {}
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
@@ -124,6 +133,8 @@ export struct ReaderContinuousSurface {
               pageGap: this.pageGap, pageTurnAnimation: this.pageTurnAnimation, input: this.input,
               webtoonWidthRatio: this.webtoonWidthRatio, webtoonTurnDistanceRatio: this.webtoonTurnDistanceRatio,
               snapshot: this.snapshot,
+              autoScrollSpeed: this.autoScrollSpeed, onAutoScrollStop: this.onAutoScrollStop,
+              autoScrollPaused: this.autoScrollPaused,
               active: this.active && this.snapshot.phase === 'ready' &&
                 revision === this.snapshot.topologyRevision,
               createdRevision: revision, initialViewportWidth: this.measuredViewportWidth,
@@ -175,6 +186,9 @@ struct ReaderContinuousList {
   @Local private entryPosition: ReaderContinuousEntryPosition | null = null
   @Require @Param snapshot: ReaderPagedSnapshot
   @Require @Param active: boolean
+  @Param autoScrollSpeed: number = 0
+  @Param autoScrollPaused: boolean = false
+  @Event onAutoScrollStop: () => void = () => {}
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
@@ -204,6 +218,48 @@ struct ReaderContinuousList {
   @Local private renderReady: boolean = false
   @Local private renderCacheDepth: number = 1
   private scroller: ListScroller = new ListScroller()
+  private autoFramePending: boolean = false
+  private autoFrameTime: number = 0
+
+  @Monitor('autoScrollSpeed', 'autoScrollPaused', 'active')
+  private syncAutoScroll(): void {
+    if (!this.active || this.autoScrollPaused || this.autoScrollSpeed <= 0) {
+      this.autoFrameTime = 0
+      return
+    }
+    if (this.autoFramePending || this.disposed || this.horizontal()) return
+    this.autoFramePending = true
+    this.getUIContext().postFrameCallback(new ReaderContinuousScrollFrame((time: number): void => {
+      this.autoFramePending = false
+      if (!this.active || this.disposed || this.horizontal() || this.autoScrollPaused || this.autoScrollSpeed <= 0) return
+      this.advanceAutoScroll(time)
+      this.syncAutoScroll()
+    }))
+  }
+
+  private advanceAutoScroll(time: number): void {
+    const seconds = this.autoFrameTime === 0 ? 0 : Math.min(0.05, (time - this.autoFrameTime) / 1e9)
+    this.autoFrameTime = time
+    const unit = this.snapshot.unit
+    if (seconds <= 0 || unit === null || this.pendingPosition || !this.fullyVisible ||
+      this.lockedKey.length > 0 || this.zoomedKey.length > 0 || !this.snapshot.frames[0]?.asset.hasDisplayedPixels()) return
+    const lastInChapter = this.leadingCatalogRows + this.snapshot.continuousIndex +
+      unit.pageCount - 1 - this.snapshot.displayIndex
+    const distance = this.autoScrollSpeed * seconds
+    if (lastInChapter >= this.first && lastInChapter <= this.last) {
+      const lastRect = this.scroller.getItemRect(lastInChapter)
+      const remaining = this.itemStart(lastRect) + this.itemExtent(lastRect) - this.viewportExtent()
+      if (this.itemExtent(lastRect) > 0 && remaining <= 0.5) {
+        this.onAutoScrollStop()
+        return
+      }
+      if (remaining > 0) {
+        this.scroller.scrollBy(0, Math.min(distance, remaining))
+        return
+      }
+    }
+    this.scroller.scrollBy(0, distance)
+  }
   private nativeReady: Map<string, string> = new Map()
   @Local private viewWidth: number = 1
   @Local private appliedWebtoonWidthRatio: number = 1
@@ -388,6 +444,7 @@ struct ReaderContinuousList {
     this.entryAnchorKey = this.entryTransition === null && this.snapshot.kind === 'original'
       ? this.snapshot.displayKeys[this.snapshot.continuousIndex] ?? '' : ''
     this.reportExternalLock()
+    this.syncAutoScroll()
   }
 
   aboutToDisappear(): void {
@@ -1079,7 +1136,9 @@ struct ReaderContinuousList {
       this.last = end
       this.scheduleMeasure()
     })
-    .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
+    .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): void => {
+      if (this.autoScrollSpeed > 0 && offset !== 0 &&
+        (source === ScrollSource.DRAG || source === ScrollSource.OTHER_USER_INPUT)) this.onAutoScrollStop()
       // The List disables new scroll interaction while positioning. A queued
       // scroll notification from the previous motion cannot retire that command;
       // explicit tap/key navigation still releases it in moveViewport().

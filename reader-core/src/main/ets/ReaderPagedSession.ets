@@ -1620,19 +1620,37 @@ export class ReaderPagedSession {
     if (target !== null) await this.open(target)
   }
 
-  /** A host may resolve legacy chapter chronology beside a readable page.
-   * Refresh only its neighboring units, retaining current images and position. */
-  refreshAdjacency(): void {
+  /** A host can change the eligible chapter sequence while a page is visible.
+   * Explicit policy changes also retire already appended neighbor chapters. */
+  refreshAdjacency(chapterPolicyChanged: boolean = false): void {
     if (this.disposed || this.state.phase !== 'ready' || this.state.unit === null) return
     this.state.canPreviousUnit = this.catalog.adjacent(this.state.unit.copy(), 'previous') !== null
     this.state.canNextUnit = this.catalog.adjacent(this.state.unit.copy(), 'next') !== null
+    this.nextUnitPreloadCancellation.cancel()
+    this.nextUnitPreloadSignature = ''
+    this.nextUnitPreloadDepth = -1
+    if (chapterPolicyChanged) {
+      const current = this.ensureWindowCurrent()
+      if (current !== null) {
+        if (this.state.observedAnchor?.unit.equals(current.unit.key) === true &&
+          this.state.observedSelectionId === this.state.selectionId) {
+          this.state.anchor = this.state.observedAnchor.copy()
+        }
+        this.clearWindowUnits(current.processing)
+        this.windowUnits = [current]
+        this.continuousStart = -1
+        this.continuousEnd = -1
+        this.navigationRevision += 1
+        if (this.state.policy.layout === 'continuous') this.rebuildContinuousRows()
+        else this.rebuildPagerRows()
+        this.reconcile()
+        return
+      }
+    }
     if (this.state.policy.layout === 'continuous') {
       this.updateContinuousBoundaries()
       this.prepareWindowAdjacent()
     }
-    this.nextUnitPreloadCancellation.cancel()
-    this.nextUnitPreloadSignature = ''
-    this.nextUnitPreloadDepth = -1
     this.scheduleNextUnitPreload()
     this.emit()
   }
