@@ -49,6 +49,10 @@
       "value": "이미지 작업"
     },
     {
+      "name": "rkit_chapter_actions",
+      "value": "회차 작업"
+    },
+    {
       "name": "rkit_translation_actions",
       "value": "만화 번역"
     },

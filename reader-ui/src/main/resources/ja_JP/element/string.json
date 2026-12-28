@@ -12,6 +12,7 @@
     { "name": "rkit_save_partial", "value": "%d / %d 枚を保存しました" },
     { "name": "rkit_more", "value": "その他" },
     { "name": "rkit_image_actions", "value": "画像操作" },
+    { "name": "rkit_chapter_actions", "value": "章の操作" },
     { "name": "rkit_translation_actions", "value": "マンガ翻訳" },
     { "name": "rkit_image_info", "value": "画像情報" },
     { "name": "rkit_reload_source", "value": "画像ソースを再読み込み" },

@@ -761,6 +761,20 @@ export struct ReaderChrome {
     }.fontColor(this.moreMenuTextColor).backgroundColor(this.appearance.submenuBackground)
   }
 
+  private hasChapterJump(): boolean {
+    return this.chapterNavigationAvailable && (this.snapshot.canPreviousUnit || this.snapshot.canNextUnit)
+  }
+
+  @Builder
+  private ChapterMenu() {
+    Menu() {
+      if (this.hasChapterJump()) {
+        this.MoreChapterActions()
+      }
+      this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'chapter'))
+    }.fontColor(this.moreMenuTextColor).backgroundColor(this.appearance.submenuBackground)
+  }
+
   @Builder
   private LegacyImageActions() {
     this.ReloadSourceAction()
@@ -785,10 +799,14 @@ export struct ReaderChrome {
         if (this.hostActions.some((action: ReaderHostAction): boolean => action.menuGroup === 'translation')) {
           MenuItem({ content: $r('app.string.rkit_translation_actions'), builder: this.TranslationMenu })
         }
+        if (this.hasChapterJump() ||
+          this.hostActions.some((action: ReaderHostAction): boolean => action.menuGroup === 'chapter')) {
+          MenuItem({ content: $r('app.string.rkit_chapter_actions'), builder: this.ChapterMenu })
+        }
         this.ReloadSourceAction()
         this.ReaderUtilityActions()
         this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) =>
-          !this.isImageMenuAction(action) && action.menuGroup !== 'translation'))
+          !this.isImageMenuAction(action) && action.menuGroup !== 'translation' && action.menuGroup !== 'chapter'))
       } else if (this.appearance.groupMoreActions === true) {
         MenuItemGroup() {
           this.LegacyImageActions()
