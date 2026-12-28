@@ -14,6 +14,7 @@ export interface ReaderChromeAppearance {
   groupMoreActions?: boolean
   /** Hosts can opt into the native image/translation submenus and chapter controls. */
   compactMoreActions?: boolean
+  submenuBackground?: ResourceColor
   resolveMoreMenuTextColor?: () => ResourceColor
   /** Remove only UI backdrop effects without changing page pixels or gesture regions. */
   disableControlBlur?: boolean

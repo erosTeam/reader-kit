@@ -532,7 +532,7 @@ export struct ReaderChrome {
           .id(`rkit-info-source-${frame.part.sourceIndex}`)
           .onClick((): void => { this.selectInformation(frame) })
       }, (frame: ReaderPagedFrame): string => `${frame.slotId}`)
-    }
+    }.backgroundColor(this.appearance.submenuBackground)
   }
 
   @Builder
@@ -545,7 +545,7 @@ export struct ReaderChrome {
           .id(`rkit-reload-source-${frame.part.sourceIndex}`)
           .onClick((): void => { this.selectReload(frame) })
       }, (frame: ReaderPagedFrame): string => `${frame.slotId}`)
-    }
+    }.backgroundColor(this.appearance.submenuBackground)
   }
 
   private menuSaveTarget(choice: ReaderImageSaveChoice): ReaderImageSaveTarget | null {
@@ -583,7 +583,7 @@ export struct ReaderChrome {
         .onClick((): void => { this.selectMoreSave('right') })
       MenuItem({ content: $r('app.string.rkit_save_both') }).enabled(this.menuSaveTarget('both') !== null)
         .onClick((): void => { this.selectMoreSave('both') })
-    }
+    }.backgroundColor(this.appearance.submenuBackground)
   }
 
   @Builder
@@ -730,21 +730,34 @@ export struct ReaderChrome {
   }
 
   @Builder
+  private ImageActionItems() {
+    this.SaveImageAction()
+    this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page'))
+    this.ShareImageAction()
+    this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page-secondary'))
+    this.ImageInformationAction()
+  }
+
+  @Builder
+  private ImageActionSubmenu() {
+    Menu() {
+      this.ImageActionItems()
+    }.fontColor(this.moreMenuTextColor).backgroundColor(this.appearance.submenuBackground)
+      .subMenuExpandingMode(SubMenuExpandingMode.STACK_EXPAND)
+  }
+
+  @Builder
   private ImageActionMenu() {
     Menu() {
-      this.SaveImageAction()
-      this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page'))
-      this.ShareImageAction()
-      this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page-secondary'))
-      this.ImageInformationAction()
-    }.fontColor(this.moreMenuTextColor)
+      this.ImageActionItems()
+    }.fontColor(this.moreMenuTextColor).subMenuExpandingMode(SubMenuExpandingMode.STACK_EXPAND)
   }
 
   @Builder
   private TranslationMenu() {
     Menu() {
       this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'translation'))
-    }.fontColor(this.moreMenuTextColor)
+    }.fontColor(this.moreMenuTextColor).backgroundColor(this.appearance.submenuBackground)
   }
 
   @Builder
@@ -766,7 +779,7 @@ export struct ReaderChrome {
       if (this.appearance.compactMoreActions) {
         if (this.informationAvailable || this.saveAvailable || this.shareAvailable ||
           this.hostActions.some((action: ReaderHostAction): boolean => this.isImageMenuAction(action))) {
-          MenuItem({ content: $r('app.string.rkit_image_actions'), builder: this.ImageActionMenu })
+          MenuItem({ content: $r('app.string.rkit_image_actions'), builder: this.ImageActionSubmenu })
         }
         if (this.hostActions.some((action: ReaderHostAction): boolean => action.menuGroup === 'translation')) {
           MenuItem({ content: $r('app.string.rkit_translation_actions'), builder: this.TranslationMenu })
@@ -794,7 +807,8 @@ export struct ReaderChrome {
         this.MoreHostActions(this.hostActions)
         this.MoreChapterActions()
       }
-    }.fontColor(this.moreMenuTextColor)
+    }.fontColor(this.moreMenuTextColor).subMenuExpandingMode(this.appearance.compactMoreActions
+      ? SubMenuExpandingMode.STACK_EXPAND : SubMenuExpandingMode.SIDE_EXPAND)
   }
 
   private menuOptions(options: MenuOptions): MenuOptions {
