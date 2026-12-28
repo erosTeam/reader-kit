@@ -8,7 +8,7 @@ import { ReaderAssetNoticePanel } from './ReaderAssetNoticePanel'
 import { ReaderEntryTransition } from './ReaderEntryTransition'
 import { ReaderContinuousEntryPosition } from './ReaderContinuousEntryPosition'
 import { ReaderTapAction } from './ReaderTapAction'
-import { ReaderTapSequence } from './ReaderTapSequence'
+import { ReaderImagePressFeedback, ReaderTapSequence } from './ReaderTapSequence'
 import { ReaderTapArbiter, ReaderTapPoint } from './ReaderTapArbiter'
 import { ReaderBoundaryDirection, ReaderBoundarySwipe } from './ReaderBoundarySwipe'
 import { normalizedReaderPageGap } from './ReaderPageGap'
@@ -84,6 +84,7 @@ export struct ReaderContinuousSurface {
   @Param loadingInk: ResourceColor = Color.White
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
@@ -101,7 +102,7 @@ export struct ReaderContinuousSurface {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => ReaderTapAction = () => 'none'
-  @Param onImageLongPress: ((x: number, y: number, target: ReaderImageMenuTarget) => boolean) | undefined = undefined
+  @Param onImageLongPress: ((x: number, y: number, target: ReaderImageMenuTarget, scale?: number) => boolean) | undefined = undefined
   @Event onRange: (start: number, end: number, topology: number, navigation: number, position?: number) => void = () => {}
   @Event onDecodedOriginal: (slot: number, request: number) => void = () => {}
   @Event onPresented: (slot: number, request: number, success: boolean, width: number, height: number) => void = () => {}
@@ -125,6 +126,7 @@ export struct ReaderContinuousSurface {
           ForEach([this.snapshot.topologyRevision], (revision: number) => {
             ReaderContinuousList({
               imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
+              imagePressFeedback: this.imagePressFeedback,
               doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
               pageGap: this.pageGap, pageTurnAnimation: this.pageTurnAnimation, input: this.input,
               webtoonWidthRatio: this.webtoonWidthRatio, webtoonTurnDistanceRatio: this.webtoonTurnDistanceRatio,
@@ -171,6 +173,7 @@ struct ReaderContinuousList {
   @Param loadingInk: ResourceColor = Color.White
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
@@ -189,7 +192,7 @@ struct ReaderContinuousList {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => ReaderTapAction = () => 'none'
-  @Param onImageLongPress: ((x: number, y: number, target: ReaderImageMenuTarget) => boolean) | undefined = undefined
+  @Param onImageLongPress: ((x: number, y: number, target: ReaderImageMenuTarget, scale?: number) => boolean) | undefined = undefined
   @Require @Param initialViewportWidth: number
   @Require @Param initialViewportHeight: number
   @Require @Param createdRevision: number
@@ -1025,6 +1028,7 @@ struct ReaderContinuousList {
   private BodyCell(row: ReaderContinuousRowPresentation, key: string) {
     ReaderContinuousCell({
       imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
+      imagePressFeedback: this.imagePressFeedback,
       doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
       snapshot: row.cell,
       entryTransition: this.entryTransition,
@@ -1034,11 +1038,11 @@ struct ReaderContinuousList {
       zoomResetCommand: this.zoomResetCommand?.topologyRevision === this.createdRevision ? this.zoomResetCommand : null,
       onTap: (x: number, y: number): void => this.imageTap(key, x, y),
       onImageLongPress: this.onImageLongPress === undefined ? undefined :
-        (x: number, y: number, slot: number, request: number): boolean => {
+        (x: number, y: number, slot: number, request: number, scale?: number): boolean => {
           if (!this.active || this.disposed || this.moving || this.pendingPosition || this.positionInFlight ||
             this.snapshot.topologyRevision !== this.createdRevision) return false
           return this.onImageLongPress?.(x, y,
-            new ReaderImageMenuTarget(key, this.createdRevision, this.snapshot.navigationRevision, slot, request)) ?? false
+            new ReaderImageMenuTarget(key, this.createdRevision, this.snapshot.navigationRevision, slot, request), scale) ?? false
         },
       interactionAllowed: !this.pendingPosition && this.fullyVisible &&
         (this.lockedKey.length === 0 || this.lockedKey === key),
@@ -1178,6 +1182,7 @@ struct ReaderContinuousCell {
   @Param loadingInk: ResourceColor = Color.White
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   @Param entryTransition: ReaderEntryTransition | null = null
@@ -1190,7 +1195,7 @@ struct ReaderContinuousCell {
   @Require @Param active: boolean
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onTap: (windowX: number, windowY: number) => void = () => {}
-  @Param onImageLongPress: ((x: number, y: number, slot: number, request: number) => boolean) | undefined = undefined
+  @Param onImageLongPress: ((x: number, y: number, slot: number, request: number, scale?: number) => boolean) | undefined = undefined
   @Require @Param interactionAllowed: boolean
   @Event onLock: (identity: string, locked: boolean) => void = () => {}
   @Event onZoomedChange: (identity: string, zoomed: boolean) => void = () => {}
@@ -1318,6 +1323,7 @@ struct ReaderContinuousCell {
         ForEach(this.snapshot.frames, (frame: ReaderPagedFrame) => {
           ReaderContinuousZoomImage({
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+            imagePressFeedback: this.imagePressFeedback,
             doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
             frame: this.snapshot.frames[0], navigation: this.snapshot.navigationRevision,
             entryTransition: this.entryTransition, entryPosition: this.entryPosition,

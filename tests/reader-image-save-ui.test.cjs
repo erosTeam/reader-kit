@@ -6,6 +6,9 @@ const closeExports={}
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../reader-ui/src/main/ets/ReaderCloseContext.ets'),'utf8'),
   {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,
 {exports:closeExports,require:name=>{assert.equal(name,'@reader-kit/core');return core}})
+const tapExports={}
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../reader-ui/src/main/ets/ReaderTapSequence.ets'),'utf8'),
+  {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:tapExports})
 // Execute named real methods only; builders/decorators are not a simulated UI.
 function methods(file,names) {
   const source=fs.readFileSync(path.join(__dirname,'../reader-ui/src/main/ets',file+'.ets'),'utf8')
@@ -21,7 +24,8 @@ function methods(file,names) {
   return context.exports.Subject
 }
 const Chrome=methods('ReaderChrome',['saveTarget','saveTargetsCurrent','openSave','selectSave','onSnapshotChanged','cancelSeek'])
-const Surface=methods('ReaderSurface',['saveImage','mediaSnapshot','flushSaveFeedback','shareImage','showInformation','aboutToDisappear','requestClose','onClosingChanged'])
+const Surface=methods('ReaderSurface',['saveImage','mediaSnapshot','flushSaveFeedback','shareImage','showInformation',
+  'aboutToDisappear','requestClose','onClosingChanged','releaseImageFocus'])
 const tick=()=>new Promise(r=>setImmediate(r))
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
 async function realSession() {
@@ -35,7 +39,7 @@ async function realSession() {
 }
 function chrome(snapshot) {
   const c=new Chrome(),selected=[]
-  Object.assign(c,{snapshot,active:true,saveBusy:false,shareBusy:false,informationBusy:false,saveMenuShown:false,seekUnit:null,onSave:v=>selected.push(v)})
+  Object.assign(c,{snapshot,active:true,actionMenu:null,saveBusy:false,shareBusy:false,informationBusy:false,saveMenuShown:false,seekUnit:null,onSave:v=>selected.push(v)})
   return {c,selected}
 }
 test('real RTL snapshot opens visual P2/P1 menu and commits matching source selection',async()=>{
@@ -62,7 +66,8 @@ test('failed neighbor retains P2 label but has no target; single page saves dire
 })
 function surface(session) {
   const s=new Surface(),toasts=[]
-  Object.assign(s,{session,state:session.snapshot(),active:true,closing:false,chromeCloseRequested:false,chromeDisposed:false,shareBusy:false,informationBusy:false,saveBusy:false,previewIndex:-1,
+  Object.assign(s,{session,state:session.snapshot(),active:true,closing:false,chromeCloseRequested:false,chromeDisposed:false,
+    imageFocus:null,imageFocusEpoch:0,imagePressFeedback:new tapExports.ReaderImagePressFeedback(),shareBusy:false,informationBusy:false,saveBusy:false,previewIndex:-1,
     saveFeedback:null,saveController:new core.ReaderImageSaveController(),shareController:new core.ReaderImageShareController(),autoReadController:new core.ReaderAutoReadController(()=>{}),
     getUIContext:()=>({getPromptAction:()=>({showToast:v=>toasts.push(v.message)})}),invalidateChromeShow(){},syncPreferredVariant(){},temporaryVariantOverride:{clear(){}},input:null,entryTransition:null,
     mediaActions:null})

@@ -3,6 +3,40 @@ export const READER_TAP_MOVE_TOLERANCE: number = 8
 // ArkUI can give Image's drag recognizer priority at the default 500 ms.
 export const READER_IMAGE_LONG_PRESS_MS: number = 420
 
+/** Keeps the exact pressed leaf steady until its native menu takes over. */
+export class ReaderImagePressFeedback {
+  private key: string = ''
+  private restore: ((animate: boolean) => void) | null = null
+  private held: boolean = false
+
+  begin(key: string, restore: (animate: boolean) => void): boolean {
+    if (this.held) return false
+    this.restore?.(true)
+    this.key = key
+    this.restore = restore
+    return true
+  }
+
+  hold(key: string): void {
+    if (this.key === key && this.restore !== null) this.held = true
+  }
+
+  holds(restore: (animate: boolean) => void): boolean {
+    return this.held && this.restore === restore
+  }
+
+  forget(restore: (animate: boolean) => void): void {
+    if (this.restore !== restore) return
+    this.key = ''
+    this.restore = null
+    this.held = false
+  }
+
+  release(animate: boolean): void {
+    if (this.held) this.restore?.(animate)
+  }
+}
+
 /**
  * A tap belongs to a fresh single-pointer sequence that never moved past the tap
  * tolerance and is never the tail of a pinch or pan. ArkUI's default tap distance

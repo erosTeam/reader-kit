@@ -7,7 +7,7 @@ import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderDisplayPolicy, ReaderAsset
 import { ReaderViewportGeometry, ReaderViewportTransform } from '@reader-kit/core'
 import { ReaderFailurePanel } from './ReaderFailurePanel'
 import { ReaderAssetNoticePanel } from './ReaderAssetNoticePanel'
-import { READER_DOUBLE_TAP_ZOOM_DURATION_MS, READER_IMAGE_LONG_PRESS_MS, ReaderTapSequence } from './ReaderTapSequence'
+import { ReaderImagePressFeedback, READER_DOUBLE_TAP_ZOOM_DURATION_MS, READER_IMAGE_LONG_PRESS_MS, ReaderTapSequence } from './ReaderTapSequence'
 import { ReaderTapArbiter, ReaderTapPoint } from './ReaderTapArbiter'
 import { ReaderEntryRect, ReaderEntryTarget, ReaderEntryTransition } from './ReaderEntryTransition'
 import { FrameCallback } from '@kit.ArkUI'
@@ -169,6 +169,7 @@ export struct ReaderPagedViewport {
   @Param loadingInk: ResourceColor = Color.White
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param pageGap: number = 0
   @Param fitPagedImageDecode: boolean = false
   @Param imageScaleType: number = 1
@@ -181,7 +182,7 @@ export struct ReaderPagedViewport {
   @Param selected: boolean = true
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onTap: (xFraction: number, yFraction: number) => void = () => {}
-  @Param onImageLongPress: ((windowX: number, windowY: number) => boolean) | undefined = undefined
+  @Param onImageLongPress: ((windowX: number, windowY: number, frame?: ReaderPagedFrame, scale?: number) => boolean) | undefined = undefined
   @Event onInputLockChange: (locked: boolean) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean) => void = () => {}
   @Event onDecodedOriginal: (slotId: number, requestId: number) => void = () => {}
@@ -466,10 +467,31 @@ export struct ReaderPagedViewport {
     const x = finger.localX - geometry.width / 2 - this.zoomState.x - geometry.contentCenterX
     const y = finger.localY - geometry.height / 2 - this.zoomState.y
     if (Math.abs(x) > geometry.contentWidth * scale / 2 || Math.abs(y) > geometry.contentHeight * scale / 2) return
-    if (this.onImageLongPress(finger.globalX, finger.globalY)) {
+    if (this.onImageLongPress(finger.globalX, finger.globalY, this.pressedFrame(geometry, x / scale, y / scale),
+      this.rowTransform.scale)) {
       this.tapSequence.suppress()
       this.tapArbiter.cancel()
     }
+  }
+
+  private pressedFrame(geometry: ReaderViewportGeometry, x: number, y: number): ReaderPagedFrame | undefined {
+    const frames = this.snapshot.frames
+    if (frames.length < 2) return frames[0]
+    if (this.equalSlots()) {
+      // Undo the same native fit and user zoom applied to the row. Unjoined
+      // pages occupy separate cells, and the gap belongs to neither image.
+      const fittedX = (x + geometry.contentCenterX) / Math.max(geometry.pageScale, 0.01)
+      const gap = this.effectivePageGap()
+      const first = fittedX < 0
+      const slotCenter = (first ? -1 : 1) * (this.viewportWidth + gap) / 4
+      const frame = frames[first ? 0 : 1]
+      const ratio = readerPagedFrameAspectRatio(frame, this.snapshot.policy)
+      const height = Math.min(this.viewportHeight, this.equalSlotWidth() / ratio)
+      return ratio > 0 && Math.abs(fittedX - slotCenter) <= height * ratio / 2 &&
+        Math.abs(y) / Math.max(geometry.pageScale, 0.01) <= height / 2 ? frame : undefined
+    }
+    const firstWidth = geometry.contentHeight * readerPagedFrameAspectRatio(frames[0], this.snapshot.policy)
+    return frames[x + geometry.contentWidth / 2 < firstWidth ? 0 : 1]
   }
 
   private doubleTapAt(x: number, y: number): void {
@@ -677,6 +699,8 @@ export struct ReaderPagedViewport {
             // consumes only its own asset, even while the other side is decoding.
             ReaderPagedCell({
               imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
+              imagePressFeedback: this.active && this.selected && this.snapshot.phase === 'ready'
+                ? this.imagePressFeedback : null,
               hdrMayStart: this.active,
               frame: this.snapshot.frames.find((item: ReaderPagedFrame): boolean =>
                 item.slotId === frame.slotId && item.part.fragment === frame.part.fragment) ?? frame,
@@ -791,6 +815,7 @@ struct ReaderPagedCell {
   @Param loadingInk: ResourceColor = Color.White
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Require @Param frame: ReaderPagedFrame
   @Require @Param policy: ReaderDisplayPolicy
   @Param pagedDecode: ReaderPagedDecode = 'default'
@@ -960,6 +985,7 @@ struct ReaderPagedCell {
         // the conditional second site below alone owns the new request.
         ReaderPagedImage({
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+          imagePressFeedback: this.imagePressFeedback,
           pagedDecode: this.pagedDecode, fitDecodeToContent: this.policy.layout === 'single',
           hdrWaitForSelection: true, hdrMayStart: this.hdrMayStart,
           frame: this.presentedFrame(), selectionId: this.selectionId,
@@ -1003,6 +1029,7 @@ struct ReaderPagedCell {
         if (this.retainedFrameValue !== null) {
           ReaderPagedImage({
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+            imagePressFeedback: this.imagePressFeedback,
             pagedDecode: this.pagedDecode, fitDecodeToContent: this.policy.layout === 'single',
             hdrWaitForSelection: true,
             frame: this.frame, selectionId: this.selectionId,
@@ -1167,6 +1194,14 @@ export struct ReaderPagedImage {
   @Param pagedPaperIdentity: string = ''
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param imagePressFeedback: ReaderImagePressFeedback | null = null
+  @Local private pressScale: number = 1
+  @Local private pressAnchorX: number = 0
+  @Local private pressAnchorY: number = 0
+  private pressTimer: number = -1
+  private pressFinger: number = -1
+  private pressWindowX: number = 0
+  private pressWindowY: number = 0
   @Param pagedDecode: ReaderPagedDecode = 'default'
   @Param hdrPreserveSourceResolution: boolean = false
   @Param hdrWaitForSelection: boolean = false
@@ -1287,6 +1322,7 @@ export struct ReaderPagedImage {
   }
 
   aboutToDisappear(): void {
+    this.cancelImagePress(false)
     this.entryMounted = false
     this.sharedRequestKey = ''
     this.sharedRequestGeneration++
@@ -1296,6 +1332,79 @@ export struct ReaderPagedImage {
     this.retiredSharedPixels = undefined
     this.sharedPixelsIdentity = ''
     this.sharedFallbackKey = ''
+  }
+
+  @Monitor('slotId', 'assetRequestId', 'imagePressFeedback')
+  onImagePressOwnerChanged(): void {
+    this.cancelImagePress(false)
+  }
+
+  @Monitor('frame')
+  onImagePressAssetChanged(): void {
+    if (!this.imagePressAvailable()) this.cancelImagePress(false)
+  }
+
+  private imagePressAvailable(): boolean {
+    // In continuous mode the zoom owner permits press feedback while the
+    // image keeps paged visibility reporting disabled.
+    return this.imagePressFeedback !== null && this.frame.asset.phase === 'displayed' &&
+      this.frame.asset.kind === 'original' && this.entryTransition?.pending() !== true
+  }
+
+  private pressFeedbackOwner: ReaderImagePressFeedback | null = null
+  private readonly restoreImagePress = (animate: boolean): void => { this.cancelImagePress(animate) }
+
+  private cancelImagePress(animate: boolean = true): void {
+    this.pressFeedbackOwner?.forget(this.restoreImagePress)
+    this.pressFeedbackOwner = null
+    if (this.pressTimer !== -1) clearTimeout(this.pressTimer)
+    this.pressTimer = -1
+    this.pressFinger = -1
+    if (this.pressScale === 1) return
+    if (animate) {
+      this.getUIContext().animateTo({ duration: 110, curve: Curve.EaseOut }, () => { this.pressScale = 1 })
+    } else {
+      this.pressScale = 1
+    }
+  }
+
+  private onImagePressTouch(event: TouchEvent): void {
+    // The recognized long press owns the scale until native menu appearance.
+    // ArkUI may deliver Up or Cancel while the surface is still reading pixels.
+    if (this.pressFeedbackOwner?.holds(this.restoreImagePress) === true) return
+    const point = event.touches[0]
+    if (event.touches.length !== 1 || point === undefined || event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      this.cancelImagePress()
+      return
+    }
+    if (!this.imagePressAvailable()) {
+      this.cancelImagePress(false)
+      return
+    }
+    if (event.type === TouchType.Down) {
+      this.cancelImagePress(false)
+      const feedback = this.imagePressFeedback
+      if (feedback === null || !feedback.begin(this.entryContentId(), this.restoreImagePress)) return
+      this.pressFeedbackOwner = feedback
+      this.pressFinger = point.id
+      this.pressWindowX = point.windowX
+      this.pressWindowY = point.windowY
+      this.pressAnchorX = point.x
+      this.pressAnchorY = point.y
+      // Delay the visual press slightly so taps and scrolling keep their usual
+      // response. The existing LongPressGesture still decides when to open.
+      this.pressTimer = setTimeout((): void => {
+        this.pressTimer = -1
+        if (!this.imagePressAvailable()) {
+          this.cancelImagePress(false)
+          return
+        }
+        this.getUIContext().animateTo({ duration: 125, curve: Curve.EaseOut }, () => { this.pressScale = 0.965 })
+      }, 120)
+    } else if (point.id !== this.pressFinger || Math.hypot(point.windowX - this.pressWindowX,
+      point.windowY - this.pressWindowY) > 8) {
+      this.cancelImagePress()
+    }
   }
 
   @Monitor('imageEffects', 'hdrMayStart', 'frame')
@@ -2036,6 +2145,8 @@ export struct ReaderPagedImage {
       }
       .width('100%').height('100%')
       .id(this.entryContentId())
+      .scale({ x: this.pressScale, y: this.pressScale, centerX: this.pressAnchorX, centerY: this.pressAnchorY })
+      .onTouch((event: TouchEvent): void => { this.onImagePressTouch(event) })
       .clip(this.thumbnailCover && this.frame.asset.kind === 'thumbnail')
       .opacity(this.entryTransition?.opacity(this.frame.part) ?? 1)
       .onVisibleAreaChange([0, 1], (_expanding: boolean, ratio: number): void => {

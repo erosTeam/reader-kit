@@ -19,6 +19,8 @@ export interface ReaderChromeAppearance {
   /** Remove only UI backdrop effects without changing page pixels or gesture regions. */
   disableControlBlur?: boolean
   resolveMenuOptions?: (options: MenuOptions) => MenuOptions
+  /** Opt in to a native pressed-page preview and supply the host's popup material. */
+  resolveImageContextMenuOptions?: (options: ContextMenuOptions) => ContextMenuOptions
   /** Style only the native card. ReaderSurface owns its content, buttons and dismissal. */
   applyInformationDialogSurface?: (options: AlertDialogParam) => void
   spreadControlsLeading: boolean

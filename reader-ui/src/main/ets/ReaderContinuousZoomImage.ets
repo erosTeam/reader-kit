@@ -1,7 +1,7 @@
 import { ReaderImageEffects, ReaderImageEffectsLayer } from './ReaderImageEffects'
 import { ReaderPagedFrame, ReaderFragment, ReaderViewportGeometry, ReaderViewportTransform } from '@reader-kit/core'
 import { ReaderPagedDecode, ReaderPagedImage } from './ReaderPagedViewport'
-import { READER_DOUBLE_TAP_ZOOM_DURATION_MS, READER_IMAGE_LONG_PRESS_MS, ReaderTapSequence } from './ReaderTapSequence'
+import { ReaderImagePressFeedback, READER_DOUBLE_TAP_ZOOM_DURATION_MS, READER_IMAGE_LONG_PRESS_MS, ReaderTapSequence } from './ReaderTapSequence'
 import { ReaderTapArbiter, ReaderTapPoint } from './ReaderTapArbiter'
 import { ReaderEntryTransition } from './ReaderEntryTransition'
 import { ReaderContinuousEntryPosition } from './ReaderContinuousEntryPosition'
@@ -13,6 +13,7 @@ import { readerRetainedFrame } from './ReaderRetainedFrame'
 export struct ReaderContinuousZoomImage {
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   @Param entryTransition: ReaderEntryTransition | null = null
@@ -26,7 +27,7 @@ export struct ReaderContinuousZoomImage {
   @Require @Param interactionAllowed: boolean
   @Param zoomResetCommand: ReaderZoomResetCommand | null = null
   @Event onTap: (windowX: number, windowY: number) => void = () => {}
-  @Param onImageLongPress: ((x: number, y: number, slot: number, request: number) => boolean) | undefined = undefined
+  @Param onImageLongPress: ((x: number, y: number, slot: number, request: number, scale?: number) => boolean) | undefined = undefined
   @Event onLock: (identity: string, locked: boolean) => void = () => {}
   @Event onZoomedChange: (identity: string, zoomed: boolean) => void = () => {}
   @Event onDecodedOriginal: (identity: string) => void = () => {}
@@ -137,7 +138,8 @@ export struct ReaderContinuousZoomImage {
     const finger = event?.fingerList.find((value: FingerInfo) => value !== undefined)
     if (this.onImageLongPress === undefined || finger === undefined || !this.canInteract() ||
       !this.tapSequence.allowed() || this.pinching || this.panning || this.entryTransition?.pending() === true) return
-    if (this.onImageLongPress(finger.globalX, finger.globalY, this.frame.slotId, this.frame.asset.assetRequestId)) {
+    if (this.onImageLongPress(finger.globalX, finger.globalY, this.frame.slotId, this.frame.asset.assetRequestId,
+      this.imageTransform.scale)) {
       this.tapSequence.suppress()
       this.tapArbiter.cancel()
     }
@@ -273,6 +275,7 @@ export struct ReaderContinuousZoomImage {
     Stack() {
       ReaderPagedImage({
         imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+        imagePressFeedback: this.active && this.interactionAllowed ? this.imagePressFeedback : null,
         pagedDecode: this.decodeMode(this.presentedFrame()), continuousDecodeWidth: this.imageWidth,
         hdrPreserveSourceResolution: this.imageTransform.zoomed(),
         frame: this.presentedFrame(), slotId: this.frame.slotId, assetRequestId: this.presentedFrame().asset.assetRequestId,
@@ -299,6 +302,7 @@ export struct ReaderContinuousZoomImage {
       if (this.retainedFrameValue !== null) {
         ReaderPagedImage({
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+          imagePressFeedback: this.active && this.interactionAllowed ? this.imagePressFeedback : null,
           pagedDecode: this.decodeMode(this.frame), continuousDecodeWidth: this.imageWidth,
           hdrWaitForSelection: true,
           frame: this.frame, slotId: this.frame.slotId, assetRequestId: this.frame.asset.assetRequestId,

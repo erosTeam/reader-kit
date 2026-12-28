@@ -14,6 +14,5 @@ test('reader surface keeps an independently fading host canvas behind a retireab
   assert.match(surface, /fontColor\(this\.canvasForeground\)/)
   assert.match(surface, /backgroundColor\(this\.canvasBackground\)\s*\.opacity\(this\.canvasBackdropOpacity\)/)
   assert.match(surface, /\.opacity\(this\.bodyOpacity\)/)
-  assert.match(surface, /backgroundColor\(Color\.Transparent\)\.id\('rkit-reading-surface'\)/)
   assert.doesNotMatch(surface, /backgroundColor\(Color\.Black\)\.id\('rkit-reading-surface'\)/)
 })

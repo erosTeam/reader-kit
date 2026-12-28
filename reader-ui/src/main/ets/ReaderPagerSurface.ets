@@ -1,4 +1,5 @@
 import { FrameCallback } from '@kit.ArkUI'
+import { ReaderImagePressFeedback } from './ReaderTapSequence'
 import { ReaderImageEffects } from './ReaderImageEffects'
 import { ReaderPagedSnapshot, ReaderFragment, ReaderPagedFrame, ReaderPagedItemSnapshot } from '@reader-kit/core'
 import { ReaderPagedViewport } from './ReaderPagedViewport'
@@ -184,6 +185,7 @@ export struct ReaderPagerSurface {
   @Param loadingInk: ResourceColor = Color.White
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
@@ -199,7 +201,7 @@ export struct ReaderPagerSurface {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => void = () => {}
-  @Param onImageLongPress: ((windowX: number, windowY: number) => boolean) | undefined = undefined
+  @Param onImageLongPress: ((windowX: number, windowY: number, frame?: ReaderPagedFrame, scale?: number) => boolean) | undefined = undefined
   @Event onBoundary: (direction: ReaderBoundaryDirection, topologyRevision: number,
     navigationRevision: number) => void = () => {}
   @Event onSelect: (index: number, topologyRevision: number, navigationRevision: number) => void = () => {}
@@ -220,6 +222,7 @@ export struct ReaderPagerSurface {
       if (this.snapshot.pagerKeys.length > 0) {
         ReaderNativePager({
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
+          imagePressFeedback: this.imagePressFeedback,
           doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
           pageGap: this.pageGap, fitPagedImageDecode: this.fitPagedImageDecode,
           imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,
@@ -287,6 +290,7 @@ struct ReaderNativePager {
   @Param loadingInk: ResourceColor = Color.White
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
+  @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
@@ -302,7 +306,7 @@ struct ReaderNativePager {
   @Event onInputLockChange: (locked: boolean, topology: number) => void = () => {}
   @Event onZoomedChange: (zoomed: boolean, topology: number, navigation: number) => void = () => {}
   @Event onTap: (xFraction: number, yFraction: number) => void = () => {}
-  @Param onImageLongPress: ((windowX: number, windowY: number) => boolean) | undefined = undefined
+  @Param onImageLongPress: ((windowX: number, windowY: number, frame?: ReaderPagedFrame, scale?: number) => boolean) | undefined = undefined
   @Event onBoundary: (direction: ReaderBoundaryDirection, topologyRevision: number,
     navigationRevision: number) => void = () => {}
   @Event onSelect: (index: number, topologyRevision: number, navigationRevision: number) => void = () => {}
@@ -608,6 +612,7 @@ struct ReaderNativePager {
       LazyForEach(this.pageSource, (item: ReaderPagerRenderItem) => {
         ReaderPagedViewport({
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
+          imagePressFeedback: this.imagePressFeedback,
           doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
           pageGap: this.pageGap, fitPagedImageDecode: this.fitPagedImageDecode,
           imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,

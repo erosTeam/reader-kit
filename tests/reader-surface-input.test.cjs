@@ -37,6 +37,8 @@ function evaluate(source) {
       if (name === './ReaderCropPolicy') return { ReaderCropPolicy }
       if (name === './ReaderAutoReadPolicy') return { ReaderAutoReadPolicy }
       if (name === '@kit.ArkUI') return { window: { AvoidAreaType: { TYPE_SYSTEM: 0 } }, FrameCallback: class FrameCallback {}, UIUtils: { applySync: action => action() } }
+      if (name === '@kit.BasicServicesKit') return { deviceInfo: { sdkApiVersion: 23 } }
+      if (name === './ReaderTapSequence') return evaluate(fs.readFileSync(path.join(uiPath, 'ReaderTapSequence.ets'), 'utf8'))
       assert.fail(`unexpected import: ${name}`)
     },
     ObservedV2: value => value, ComponentV2: value => value, Provider: () => () => {},
@@ -56,7 +58,7 @@ const { ReaderAutoReadPolicy } = evaluate(fs.readFileSync(path.join(uiPath, 'Rea
 const source = fs.readFileSync(path.join(uiPath, 'ReaderSurface.ets'), 'utf8')
 // Execute actual surface methods, excluding only ArkUI declarative build syntax.
 // The session below records calls; no rendering, hardware delivery or UI acceptance is simulated.
-const methods = source.slice(0, source.indexOf('\n  build() {'))
+const methods = source.slice(0, source.indexOf('\n  @Builder\n  private ReaderScene()'))
   .replace('export struct ReaderSurface {', 'export class ReaderSurface {') + '\n}\n'
 const { ReaderSystemBarController } = evaluate(fs.readFileSync(path.join(uiPath, 'ReaderSystemBarController.ets'), 'utf8'))
 const { ReaderSurface } = evaluate(methods)

@@ -15,11 +15,25 @@ export class ReaderImageMenuRequest {
   readonly x: number
   readonly y: number
   readonly target?: ReaderImageMenuTarget
+  readonly pressedFrame?: ReaderPagedFrame
 
-  constructor(x: number, y: number, target?: ReaderImageMenuTarget) {
+  constructor(x: number, y: number, target?: ReaderImageMenuTarget, pressedFrame?: ReaderPagedFrame) {
     this.x = x
     this.y = y
     this.target = target
+    this.pressedFrame = pressedFrame
+  }
+}
+
+class ReaderActionMenu {
+  readonly id: number
+  readonly request: ReaderImageMenuRequest | null
+  appeared: boolean = false
+  sharePending: boolean = false
+
+  constructor(id: number, request: ReaderImageMenuRequest | null) {
+    this.id = id
+    this.request = request
   }
 }
 
@@ -72,7 +86,7 @@ class ReaderSubmenuSurface implements AttributeModifier<MenuAttribute> {
 
   applyNormalAttribute(menu: MenuAttribute): void {
     menu.backgroundColor(this.options.backgroundColor)
-    menu.backgroundBlurStyle(this.options.backgroundBlurStyle)
+    menu.backgroundBlurStyle(this.options.backgroundBlurStyle, this.options.backgroundBlurStyleOptions)
     if (deviceInfo.apiAvailable('26.0.0')) menu.systemMaterial(this.options.systemMaterial)
   }
 }
@@ -153,8 +167,9 @@ export struct ReaderChrome {
   @Event onShare: (target?: ReaderImageMenuTarget) => void = () => {}
   @Param imageMenuRequest: ReaderImageMenuRequest | null = null
   @Event resolveImageMenuTarget: (target: ReaderImageMenuTarget) => ReaderPagedSnapshot | null = () => null
+  @Event onImageMenuRejected: (request: ReaderImageMenuRequest) => void = () => {}
   @Event onThumbnails: () => void = () => {}
-  @Event onMenuVisible: (visible: boolean) => void = () => {}
+  @Event onMenuVisible: (visible: boolean, imageMenu?: boolean) => void = () => {}
   @Event onClose: () => void = () => {}
   @Event onPolicy: (policy: ReaderDisplayPolicy, intent: ReaderRuntimePolicyIntent) => void = () => {}
   @Event onShiftSpread: (unit: ReaderUnitKey, topology: number, navigation: number) => void = () => {}
@@ -165,6 +180,10 @@ export struct ReaderChrome {
   @Local private preview: number = -1
   @Local private moreShown: boolean = false
   @Local private imageMenuShown: boolean = false
+  @Local private actionMenu: ReaderActionMenu | null = null
+  @Local private moreOptions: MenuOptions = {}
+  @Local private imageOptions: MenuOptions = {}
+  @Local private imageContextOptions: ContextMenuOptions | undefined = undefined
   @Local private moreMenuTextColor: ResourceColor = $r('sys.color.font_primary')
   @Local private saveMenuShown: boolean = false
   @Local private originalMenuShown: boolean = false
@@ -184,28 +203,74 @@ export struct ReaderChrome {
   private moreUnit: ReaderUnitKey | null = null
   private moreTopology: number = -1
   private moreNavigation: number = -1
-  private moreSharePending: boolean = false
+  private nextActionMenuId: number = 0
 
   private openMenu(imageOnly: boolean): void {
-    this.moreSharePending = false
+    if (this.moreShown || this.imageMenuShown) return
+    const request = imageOnly ? this.imageMenuRequest : null
+    if (imageOnly && request === null) return
+    const menu = new ReaderActionMenu(++this.nextActionMenuId, request)
+    const options: MenuOptions = {
+      placement: imageOnly ? Placement.BottomLeft : Placement.BottomRight,
+      aboutToAppear: (): void => {
+        if (this.actionMenu?.id !== menu.id) return
+        menu.appeared = true
+        this.onMenuVisible(true, imageOnly)
+      },
+      onDisappear: (): void => { this.finishMoreMenu(menu) },
+    }
     this.moreUnit = this.snapshot.unit?.key.copy() ?? null
     this.moreTopology = this.snapshot.topologyRevision
     this.moreNavigation = this.snapshot.navigationRevision
     // Resolve host colors before the native popup enters its own theme context.
     this.moreMenuTextColor = this.appearance.resolveMoreMenuTextColor?.() ?? $r('sys.color.font_primary')
-    if (imageOnly) this.imageMenuShown = true
-    else this.moreShown = true
+    this.actionMenu = menu
+    if (imageOnly) {
+      this.imageOptions = this.menuOptions(options)
+      this.imageContextOptions = this.pressedImageOptions(menu, options)
+      this.imageMenuShown = true
+    } else {
+      this.moreOptions = this.menuOptions(options)
+      this.moreShown = true
+    }
+  }
+
+  private pressedImageOptions(menu: ReaderActionMenu, lifecycle: MenuOptions): ContextMenuOptions | undefined {
+    const resolve = this.appearance.resolveImageContextMenuOptions
+    if (resolve === undefined || menu.request === null || deviceInfo.sdkApiVersion < 23) return undefined
+    return resolve({
+      placement: Placement.BottomLeft,
+      aboutToAppear: lifecycle.aboutToAppear,
+      onDisappear: lifecycle.onDisappear,
+      hapticFeedbackMode: HapticFeedbackMode.ENABLED,
+      modalMode: ModalMode.TARGET_WINDOW,
+      mask: {
+        // The reader owns the visual focus transition. Keep the native mask
+        // for dismissal without applying a second visual backdrop.
+        color: Color.Transparent,
+        backgroundBlurStyle: BlurStyle.NONE,
+      },
+    })
   }
 
   @Monitor('imageMenuRequest')
   onImageMenuRequested(): void {
-    if (this.imageMenuRequest !== null && this.active && !this.moreShown && !this.imageMenuShown &&
-      (this.imageMenuRequest.target === undefined ||
-        this.resolveImageMenuTarget(this.imageMenuRequest.target) !== null)) this.openMenu(true)
+    const request = this.imageMenuRequest
+    if (request === null) return
+    if (this.active && !this.moreShown && !this.imageMenuShown &&
+      (request.target === undefined || this.resolveImageMenuTarget(request.target) !== null)) this.openMenu(true)
+    else this.onImageMenuRejected(request)
   }
 
   private menuImageTarget(): ReaderImageMenuTarget | undefined {
-    return this.imageMenuShown ? this.imageMenuRequest?.target : undefined
+    return this.actionMenu?.request?.target
+  }
+
+  private menuSelectionCurrent(menu: ReaderActionMenu): boolean {
+    // Native items can deliver a click after dismissal or after a different popup
+    // opens. The callback belongs to its own presentation and pressed image.
+    return this.actionMenu?.id === menu.id &&
+      (menu.request === null ? this.moreShown : this.imageMenuShown) && this.menuTargetCurrent(menu.request?.target)
   }
 
   private menuImageSnapshot(): ReaderPagedSnapshot | null {
@@ -217,7 +282,14 @@ export struct ReaderChrome {
     return this.active && this.snapshot.phase === 'ready' && this.moreUnit !== null &&
       this.snapshot.unit?.key.equals(this.moreUnit) === true &&
       this.snapshot.topologyRevision === this.moreTopology && this.snapshot.navigationRevision === this.moreNavigation &&
-      (target === undefined || this.resolveImageMenuTarget(target) !== null)
+      (target === undefined ? this.pressedFrameCurrent() : this.resolveImageMenuTarget(target) !== null)
+  }
+
+  private pressedFrameCurrent(): boolean {
+    const frame = this.actionMenu?.request?.pressedFrame
+    return frame === undefined || this.snapshot.frames.some((value: ReaderPagedFrame): boolean =>
+      value.slotId === frame.slotId && value.part.fragment === frame.part.fragment &&
+      value.asset.assetRequestId === frame.asset.assetRequestId && value.asset.phase === 'displayed')
   }
 
   private dismissActionMenu(): void {
@@ -228,11 +300,21 @@ export struct ReaderChrome {
 
   @Monitor('snapshot', 'active')
   onSnapshotChanged(): void {
-    if (this.moreShown && (!this.active || this.moreUnit !== null &&
+    const menu = this.actionMenu
+    if (menu !== null && (!this.active || this.moreUnit !== null &&
       (this.snapshot.unit?.key.equals(this.moreUnit) !== true ||
         this.snapshot.topologyRevision !== this.moreTopology ||
-        this.snapshot.navigationRevision !== this.moreNavigation))) this.moreShown = false
-    if (this.imageMenuShown && !this.menuTargetCurrent()) this.imageMenuShown = false
+        this.snapshot.navigationRevision !== this.moreNavigation) ||
+      menu.request !== null && !this.menuTargetCurrent())) {
+      menu.sharePending = false
+      this.dismissActionMenu()
+      if (menu.request !== null && !menu.appeared) {
+        // A bind invalidated before the popup appears can have no dismissal
+        // event. Release only the focus that belonged to this request.
+        this.actionMenu = null
+        this.onImageMenuRejected(menu.request)
+      }
+    }
     if (this.originalMenuShown && (!this.active || !this.originalTargetsCurrent())) this.originalMenuShown = false
     if (this.saveMenuShown && (!this.active || !this.saveTargetsCurrent())) this.saveMenuShown = false
     if (!this.active || this.snapshot.phase !== 'ready' ||
@@ -268,7 +350,7 @@ export struct ReaderChrome {
       if (this.moreShown) this.moreShown = false
       if (this.originalMenuShown) this.originalMenuShown = false
       if (this.saveMenuShown) this.saveMenuShown = false
-      this.moreSharePending = false
+      if (this.actionMenu !== null) this.actionMenu.sharePending = false
       this.cancelSeek()
       this.onMenuVisible(false)
       if (!this.chromeLayerVisible) {
@@ -297,7 +379,9 @@ export struct ReaderChrome {
   aboutToDisappear(): void {
     this.fadeEpoch += 1
     this.onMountedChange(false)
-    this.moreSharePending = false; this.cancelSeek(); this.onMenuVisible(false)
+    this.actionMenu = null
+    this.dismissActionMenu()
+    this.cancelSeek(); this.onMenuVisible(false)
   }
 
   private cancelSeek(): void {
@@ -466,12 +550,12 @@ export struct ReaderChrome {
     return this.informationFrames().find(frame => frame.slotId === slotId)
   }
 
-  private selectInformation(frame: ReaderPagedFrame): void {
+  private selectInformation(frame: ReaderPagedFrame, menu: ReaderActionMenu): void {
+    if (!this.menuSelectionCurrent(menu)) return
     const current = this.currentInformationFrame(frame.slotId)
     const target = this.menuImageTarget()
-    const valid = this.menuTargetCurrent(target)
     this.dismissActionMenu()
-    if (valid && current !== undefined) this.onInformation(current, target)
+    if (current !== undefined) this.onInformation(current, target)
   }
 
   private currentReloadFrame(slotId: number): ReaderPagedFrame | undefined {
@@ -520,7 +604,8 @@ export struct ReaderChrome {
     }
   }
 
-  private selectHostAction(action: ReaderHostAction): void {
+  private selectHostAction(action: ReaderHostAction, menu: ReaderActionMenu): void {
+    if (!this.menuSelectionCurrent(menu)) return
     const target = this.menuImageTarget()
     const snapshot = this.menuImageSnapshot()
     const source = target === undefined ? this.moreUnit : snapshot?.unit?.key ?? null
@@ -538,27 +623,27 @@ export struct ReaderChrome {
   }
 
   @Builder
-  private InformationChoice() {
+  private InformationChoice(menu: ReaderActionMenu) {
     Menu() {
       ForEach(this.snapshot.frames, (frame: ReaderPagedFrame, index: number) => {
         MenuItem({ content: index === 0 ? $r('app.string.rkit_info_left', frame.part.sourceIndex + 1) :
           $r('app.string.rkit_info_right', frame.part.sourceIndex + 1) })
           .enabled(this.currentInformationFrame(frame.slotId) !== undefined)
           .id(`rkit-info-source-${frame.part.sourceIndex}`)
-          .onClick((): void => { this.selectInformation(frame) })
+          .onClick((): void => { this.selectInformation(frame, menu) })
       }, (frame: ReaderPagedFrame): string => `${frame.slotId}`)
     }.attributeModifier(this.submenuSurface())
   }
 
   @Builder
-  private ReloadChoice() {
+  private ReloadChoice(menu: ReaderActionMenu) {
     Menu() {
       ForEach(this.snapshot.frames, (frame: ReaderPagedFrame, index: number) => {
         MenuItem({ content: index === 0 ? $r('app.string.rkit_info_left', frame.part.sourceIndex + 1) :
           $r('app.string.rkit_info_right', frame.part.sourceIndex + 1) })
           .enabled(this.currentReloadFrame(frame.slotId) !== undefined)
           .id(`rkit-reload-source-${frame.part.sourceIndex}`)
-          .onClick((): void => { this.selectReload(frame) })
+          .onClick((): void => { if (this.menuSelectionCurrent(menu)) this.selectReload(frame) })
       }, (frame: ReaderPagedFrame): string => `${frame.slotId}`)
     }.attributeModifier(this.submenuSurface())
   }
@@ -568,43 +653,46 @@ export struct ReaderChrome {
     return snapshot === null ? null : ReaderImageSaveTarget.from(snapshot, choice)
   }
 
-  private selectMoreSave(choice: ReaderImageSaveChoice): void {
+  private selectMoreSave(choice: ReaderImageSaveChoice, menu: ReaderActionMenu): void {
+    if (!this.menuSelectionCurrent(menu)) return
     const target = this.menuImageTarget()
-    const valid = this.menuTargetCurrent(target) && this.saveAvailable && !this.saveBusy && !this.shareBusy &&
+    const valid = this.saveAvailable && !this.saveBusy && !this.shareBusy &&
       !this.informationBusy && !this.snapshot.originalPreparing && this.menuSaveTarget(choice) !== null
     this.dismissActionMenu()
     if (valid) this.onSave(choice, target)
   }
 
-  private finishMoreMenu(imageOnly: boolean = false): void {
-    const target = imageOnly ? this.imageMenuRequest?.target : undefined
+  private finishMoreMenu(menu: ReaderActionMenu): void {
+    if (this.actionMenu?.id !== menu.id) return
+    const target = menu.request?.target
+    const share = menu.sharePending && this.menuTargetCurrent(target)
     this.dismissActionMenu()
-    this.onMenuVisible(false)
-    const share = this.moreSharePending
-    this.moreSharePending = false
+    this.actionMenu = null
+    this.onMenuVisible(false, menu.request !== null)
     // Surface rejects sharing while a native menu is visible.
-    if (share && this.menuTargetCurrent(target) && this.shareAvailable && !this.shareBusy && !this.saveBusy &&
+    if (share && this.actionMenu === null && this.menuTargetCurrent(target) &&
+      this.shareAvailable && !this.shareBusy && !this.saveBusy &&
       !this.informationBusy && !this.snapshot.originalPreparing) this.onShare(target)
   }
 
   @Builder
-  private MoreSaveChoice() {
+  private MoreSaveChoice(menu: ReaderActionMenu) {
     Menu() {
       MenuItem({ content: $r('app.string.rkit_info_left', (this.snapshot.frames[0]?.part.sourceIndex ?? 0) + 1) })
         .enabled(this.menuSaveTarget('left') !== null)
-        .onClick((): void => { this.selectMoreSave('left') })
+        .onClick((): void => { this.selectMoreSave('left', menu) })
       MenuItem({ content: $r('app.string.rkit_info_right', (this.snapshot.frames[1]?.part.sourceIndex ?? 0) + 1) })
         .enabled(this.menuSaveTarget('right') !== null)
-        .onClick((): void => { this.selectMoreSave('right') })
+        .onClick((): void => { this.selectMoreSave('right', menu) })
       MenuItem({ content: $r('app.string.rkit_save_both') }).enabled(this.menuSaveTarget('both') !== null)
-        .onClick((): void => { this.selectMoreSave('both') })
+        .onClick((): void => { this.selectMoreSave('both', menu) })
     }.attributeModifier(this.submenuSurface())
   }
 
   @Builder
-  private ReloadSourceAction() {
+  private ReloadSourceAction(menu: ReaderActionMenu) {
     if (this.reloadAvailable && this.snapshot.frames.length > 1) {
-      MenuItem({ content: $r('app.string.rkit_reload_source'), builder: this.ReloadChoice })
+      MenuItem({ content: $r('app.string.rkit_reload_source'), builder: (): void => { this.ReloadChoice(menu) } })
         .id('rkit-reload-source-spread')
         .enabled(this.snapshot.frames.some(frame => this.currentReloadFrame(frame.slotId) !== undefined))
     } else if (this.reloadAvailable) {
@@ -612,15 +700,15 @@ export struct ReaderChrome {
         .enabled(this.snapshot.frames.some(frame => this.currentReloadFrame(frame.slotId) !== undefined))
         .onClick((): void => {
           const frame = this.snapshot.frames[0]
-          if (frame !== undefined) this.selectReload(frame)
+          if (frame !== undefined && this.menuSelectionCurrent(menu)) this.selectReload(frame)
         })
     }
   }
 
   @Builder
-  private ImageInformationAction() {
+  private ImageInformationAction(menu: ReaderActionMenu) {
     if (this.informationAvailable && (this.menuImageSnapshot()?.frames.length ?? 0) > 1) {
-      MenuItem({ content: $r('app.string.rkit_image_info'), builder: this.InformationChoice })
+      MenuItem({ content: $r('app.string.rkit_image_info'), builder: (): void => { this.InformationChoice(menu) } })
         .id('rkit-image-info-spread')
         .enabled(this.informationFrames().length > 0)
     } else if (this.informationAvailable) {
@@ -628,34 +716,35 @@ export struct ReaderChrome {
         .enabled(this.informationFrames().length > 0)
         .onClick((): void => {
           const frame = this.informationFrames()[0]
-          if (frame !== undefined) this.selectInformation(frame)
+          if (frame !== undefined) this.selectInformation(frame, menu)
         })
     }
   }
 
   @Builder
-  private SaveImageAction() {
+  private SaveImageAction(menu: ReaderActionMenu) {
     if (this.appearance.mediaActionsInMenu && this.saveAvailable) {
       if (this.menuImageTarget() === undefined && this.snapshot.policy.layout === 'spread' && this.snapshot.frames.length === 2) {
-        MenuItem({ content: $r('app.string.rkit_save_image'), builder: this.MoreSaveChoice })
+        MenuItem({ content: $r('app.string.rkit_save_image'), builder: (): void => { this.MoreSaveChoice(menu) } })
           .enabled(this.active && !this.saveBusy && !this.shareBusy && !this.snapshot.originalPreparing)
       } else {
         MenuItem({ content: $r('app.string.rkit_save_image') })
           .enabled(this.active && !this.saveBusy && !this.shareBusy && !this.snapshot.originalPreparing &&
             this.menuSaveTarget('current') !== null)
-          .onClick((): void => { this.selectMoreSave('current') })
+          .onClick((): void => { this.selectMoreSave('current', menu) })
       }
     }
   }
 
   @Builder
-  private ShareImageAction() {
+  private ShareImageAction(menu: ReaderActionMenu) {
     if (this.appearance.mediaActionsInMenu && this.shareAvailable) {
       MenuItem({ content: $r('app.string.rkit_share_image') })
         .enabled(this.active && !this.shareBusy && !this.saveBusy && !this.snapshot.originalPreparing &&
           (!this.appearance.compactMoreActions || this.menuShareAvailable()))
         .onClick((): void => {
-          this.moreSharePending = true
+          if (!this.menuSelectionCurrent(menu)) return
+          menu.sharePending = true
           this.dismissActionMenu()
         })
     }
@@ -667,16 +756,16 @@ export struct ReaderChrome {
   }
 
   @Builder
-  private ReaderUtilityActions() {
+  private ReaderUtilityActions(menu: ReaderActionMenu) {
     if (this.externalOpenAvailable) {
       MenuItem({ content: $r('app.string.rkit_open_external') }).id('rkit-open-external')
         .enabled(this.active && this.snapshot.phase === 'ready' && this.moreUnit !== null)
-        .onClick((): void => { this.selectExternalOpen() })
+        .onClick((): void => { if (this.menuSelectionCurrent(menu)) this.selectExternalOpen() })
     }
     MenuItem({ content: $r('app.string.rkit_reset_zoom') }).id('rkit-reset-zoom')
       .enabled(this.active && this.zoomResetAvailable && this.snapshot.phase === 'ready' && this.moreUnit !== null &&
         this.snapshot.navigationRevision === this.moreNavigation)
-      .onClick((): void => { this.selectResetZoom() })
+      .onClick((): void => { if (this.menuSelectionCurrent(menu)) this.selectResetZoom() })
   }
 
   @Builder
@@ -710,33 +799,33 @@ export struct ReaderChrome {
   }
 
   @Builder
-  private MoreHostActions(actions: ReaderHostAction[]) {
+  private MoreHostActions(actions: ReaderHostAction[], menu: ReaderActionMenu) {
     ForEach(actions, (action: ReaderHostAction) => {
       if (action.badge !== undefined) {
         MenuItem(() => { this.BadgedHostActionLabel(action, action.badge!) })
           .id(`rkit-host-action-${action.id}`)
           .accessibilityText(action.label + ' ' + action.badge.label)
           .enabled(this.hostActionEnabled(action))
-          .onClick((): void => { this.selectHostAction(action) })
+          .onClick((): void => { this.selectHostAction(action, menu) })
       } else {
         MenuItem({ content: action.label,
           symbolEndIcon: action.checked ? new SymbolGlyphModifier($r('sys.symbol.checkmark')) : undefined })
           .id(`rkit-host-action-${action.id}`)
           .enabled(this.hostActionEnabled(action))
-          .onClick((): void => { this.selectHostAction(action) })
+          .onClick((): void => { this.selectHostAction(action, menu) })
       }
     }, (action: ReaderHostAction): string => readerElementKey(action.id))
   }
 
   @Builder
-  private MoreChapterActions() {
+  private MoreChapterActions(menu: ReaderActionMenu) {
     if (this.chapterNavigationAvailable) {
       MenuItem({ content: $r('app.string.rkit_previous_unit') }).id('rkit-previous-chapter')
         .enabled(this.active && this.snapshot.phase === 'ready' && !this.chapterNavigationBusy && this.snapshot.canPreviousUnit)
-        .onClick((): void => { this.selectChapter('previous') })
+        .onClick((): void => { if (this.menuSelectionCurrent(menu)) this.selectChapter('previous') })
       MenuItem({ content: $r('app.string.rkit_next_unit') }).id('rkit-next-chapter')
         .enabled(this.active && this.snapshot.phase === 'ready' && !this.chapterNavigationBusy && this.snapshot.canNextUnit)
-        .onClick((): void => { this.selectChapter('next') })
+        .onClick((): void => { if (this.menuSelectionCurrent(menu)) this.selectChapter('next') })
     }
   }
 
@@ -745,18 +834,18 @@ export struct ReaderChrome {
   }
 
   @Builder
-  private ImageActionItems() {
-    this.SaveImageAction()
-    this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page'))
-    this.ShareImageAction()
-    this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page-secondary'))
-    this.ImageInformationAction()
+  private ImageActionItems(menu: ReaderActionMenu) {
+    this.SaveImageAction(menu)
+    this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page'), menu)
+    this.ShareImageAction(menu)
+    this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'page-secondary'), menu)
+    this.ImageInformationAction(menu)
   }
 
   @Builder
-  private ImageActionSubmenu() {
+  private ImageActionSubmenu(menu: ReaderActionMenu) {
     Menu() {
-      this.ImageActionItems()
+      this.ImageActionItems(menu)
     }.fontColor(this.moreMenuTextColor).attributeModifier(this.submenuSurface())
       .subMenuExpandingMode(SubMenuExpandingMode.STACK_EXPAND)
   }
@@ -764,14 +853,16 @@ export struct ReaderChrome {
   @Builder
   private ImageActionMenu() {
     Menu() {
-      this.ImageActionItems()
+      ForEach(this.actionMenus(true), (menu: ReaderActionMenu) => {
+        this.ImageActionItems(menu)
+      }, (menu: ReaderActionMenu): string => menu.id.toString())
     }.fontColor(this.moreMenuTextColor).subMenuExpandingMode(SubMenuExpandingMode.STACK_EXPAND)
   }
 
   @Builder
-  private TranslationMenu() {
+  private TranslationMenu(menu: ReaderActionMenu) {
     Menu() {
-      this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'translation'))
+      this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'translation'), menu)
     }.fontColor(this.moreMenuTextColor).attributeModifier(this.submenuSurface())
   }
 
@@ -780,68 +871,80 @@ export struct ReaderChrome {
   }
 
   @Builder
-  private ChapterMenu() {
+  private ChapterMenu(menu: ReaderActionMenu) {
     Menu() {
       if (this.hasChapterJump()) {
-        this.MoreChapterActions()
+        this.MoreChapterActions(menu)
       }
-      this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'chapter'))
+      this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === 'chapter'), menu)
     }.fontColor(this.moreMenuTextColor).attributeModifier(this.submenuSurface())
   }
 
   @Builder
-  private LegacyImageActions() {
-    this.ReloadSourceAction()
-    this.ImageInformationAction()
-    this.SaveImageAction()
-    this.ShareImageAction()
-    this.ReaderUtilityActions()
+  private LegacyImageActions(menu: ReaderActionMenu) {
+    this.ReloadSourceAction(menu)
+    this.ImageInformationAction(menu)
+    this.SaveImageAction(menu)
+    this.ShareImageAction(menu)
+    this.ReaderUtilityActions(menu)
   }
 
   private isImageMenuAction(action: ReaderHostAction): boolean {
     return action.menuGroup === 'page' || action.menuGroup === 'page-secondary'
   }
 
+  private actionMenus(imageOnly: boolean): ReaderActionMenu[] {
+    const menu = this.actionMenu
+    return menu !== null && (menu.request !== null) === imageOnly ? [menu] : []
+  }
+
   @Builder
   private MoreMenu() {
     Menu() {
-      if (this.appearance.compactMoreActions) {
-        if (this.informationAvailable || this.saveAvailable || this.shareAvailable ||
-          this.hostActions.some((action: ReaderHostAction): boolean => this.isImageMenuAction(action))) {
-          MenuItem({ content: $r('app.string.rkit_image_actions'), builder: this.ImageActionSubmenu })
-        }
-        if (this.hostActions.some((action: ReaderHostAction): boolean => action.menuGroup === 'translation')) {
-          MenuItem({ content: $r('app.string.rkit_translation_actions'), builder: this.TranslationMenu })
-        }
-        if (this.hasChapterJump() ||
-          this.hostActions.some((action: ReaderHostAction): boolean => action.menuGroup === 'chapter')) {
-          MenuItem({ content: $r('app.string.rkit_chapter_actions'), builder: this.ChapterMenu })
-        }
-        this.ReloadSourceAction()
-        this.ReaderUtilityActions()
-        this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) =>
-          !this.isImageMenuAction(action) && action.menuGroup !== 'translation' && action.menuGroup !== 'chapter'))
-      } else if (this.appearance.groupMoreActions === true) {
-        MenuItemGroup() {
-          this.LegacyImageActions()
-        }
-        ForEach(this.moreHostMenuGroups(), (group: string) => {
-          MenuItemGroup() {
-            this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === group))
-          }
-        }, (group: string): string => group)
-        if (this.chapterNavigationAvailable) {
-          MenuItemGroup() {
-            this.MoreChapterActions()
-          }
-        }
-      } else {
-        this.LegacyImageActions()
-        this.MoreHostActions(this.hostActions)
-        this.MoreChapterActions()
-      }
+      ForEach(this.actionMenus(false), (menu: ReaderActionMenu) => {
+        this.MoreMenuItems(menu)
+      }, (menu: ReaderActionMenu): string => menu.id.toString())
     }.fontColor(this.moreMenuTextColor).subMenuExpandingMode(this.appearance.compactMoreActions
       ? SubMenuExpandingMode.STACK_EXPAND : SubMenuExpandingMode.SIDE_EXPAND)
+  }
+
+  @Builder
+  private MoreMenuItems(menu: ReaderActionMenu) {
+    if (this.appearance.compactMoreActions) {
+      if (this.informationAvailable || this.saveAvailable || this.shareAvailable ||
+        this.hostActions.some((action: ReaderHostAction): boolean => this.isImageMenuAction(action))) {
+        MenuItem({ content: $r('app.string.rkit_image_actions'), builder: (): void => { this.ImageActionSubmenu(menu) } })
+      }
+      if (this.hostActions.some((action: ReaderHostAction): boolean => action.menuGroup === 'translation')) {
+        MenuItem({ content: $r('app.string.rkit_translation_actions'), builder: (): void => { this.TranslationMenu(menu) } })
+      }
+      if (this.hasChapterJump() ||
+        this.hostActions.some((action: ReaderHostAction): boolean => action.menuGroup === 'chapter')) {
+        MenuItem({ content: $r('app.string.rkit_chapter_actions'), builder: (): void => { this.ChapterMenu(menu) } })
+      }
+      this.ReloadSourceAction(menu)
+      this.ReaderUtilityActions(menu)
+      this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) =>
+        !this.isImageMenuAction(action) && action.menuGroup !== 'translation' && action.menuGroup !== 'chapter'), menu)
+    } else if (this.appearance.groupMoreActions === true) {
+      MenuItemGroup() {
+        this.LegacyImageActions(menu)
+      }
+      ForEach(this.moreHostMenuGroups(), (group: string) => {
+        MenuItemGroup() {
+          this.MoreHostActions(this.hostActions.filter((action: ReaderHostAction) => action.menuGroup === group), menu)
+        }
+      }, (group: string): string => group)
+      if (this.chapterNavigationAvailable) {
+        MenuItemGroup() {
+          this.MoreChapterActions(menu)
+        }
+      }
+    } else {
+      this.LegacyImageActions(menu)
+      this.MoreHostActions(this.hostActions, menu)
+      this.MoreChapterActions(menu)
+    }
   }
 
   private menuOptions(options: MenuOptions): MenuOptions {
@@ -1057,11 +1160,7 @@ export struct ReaderChrome {
                 this.chapterNavigationAvailable && this.snapshot.phase === 'ready') &&
                 !this.chapterNavigationBusy && !this.informationBusy && !this.shareBusy && !this.saveBusy && !this.snapshot.originalPreparing)
               .onClick((): void => { this.openMenu(false) })
-              .bindMenu(this.moreShown, this.MoreMenu, this.menuOptions({
-                placement: Placement.BottomRight,
-                aboutToAppear: (): void => { this.onMenuVisible(true) },
-                onDisappear: (): void => { this.finishMoreMenu() },
-              }))
+              .bindMenu(this.moreShown, this.MoreMenu, this.moreOptions)
           }
         }.width('100%').height(56).alignItems(VerticalAlign.Center)
         if (!this.hostTitleControlAvailable) {
@@ -1218,13 +1317,15 @@ export struct ReaderChrome {
         .id('rkit-chrome-bottom')
       if (this.appearance.compactMoreActions) {
         // Native popup anchor only. The reading surface still owns all touches.
-        Row().width(1).height(1).hitTestBehavior(HitTestMode.None)
-          .position({ x: this.imageMenuRequest?.x ?? 0, y: this.imageMenuRequest?.y ?? 0 })
-          .bindMenu(this.imageMenuShown, this.ImageActionMenu, this.menuOptions({
-            placement: Placement.BottomLeft,
-            aboutToAppear: (): void => { this.onMenuVisible(true) },
-            onDisappear: (): void => { this.finishMoreMenu(true) },
-          }))
+        if (this.imageContextOptions !== undefined) {
+          Row().width(1).height(1).hitTestBehavior(HitTestMode.None)
+            .position({ x: this.actionMenu?.request?.x ?? 0, y: this.actionMenu?.request?.y ?? 0 })
+            .bindContextMenu(this.imageMenuShown, this.ImageActionMenu, this.imageContextOptions)
+        } else {
+          Row().width(1).height(1).hitTestBehavior(HitTestMode.None)
+            .position({ x: this.actionMenu?.request?.x ?? 0, y: this.actionMenu?.request?.y ?? 0 })
+            .bindMenu(this.imageMenuShown, this.ImageActionMenu, this.imageOptions)
+        }
       }
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
   }

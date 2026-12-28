@@ -292,6 +292,24 @@ The following are existing preservation requirements, not new feature work:
   notifying the media action. Dismissal alone does not share; inactive/disposed
   chrome or a changed chapter, topology or navigation cancels the pending action.
   Hosts using the separate share button keep their existing direct action.
+- Each native More or long-press popup owns its callbacks until that presentation
+  closes. A long press keeps the exact displayed image for its whole lifetime.
+  When the image becomes invalid or the popup closes, queued clicks are discarded
+  even if another popup has already opened. The ordinary More menu still uses
+  the current display, including its left/right choices in spread mode.
+- Hosts may opt into the pressed-page focus and native context menu. A stable
+  hold gently contracts only the image before the existing long-press
+  recognizer fires. The native menu's appearance triggers its system haptic
+  request, the visible image's lift and the host backdrop blur together. Move,
+  extra touch and early release clear the preparation without taking a
+  snapshot. After recognition the displayed leaf stays pressed until the native
+  menu appears, including when the finger lifts while pixels are being read.
+  Dismissal settles the focus back to the original reading bounds. A new
+  reader touch can act during that return. Automatic movement still waits
+  until the focus has settled. The focus backdrop radius is 24 vp, converted
+  once per presentation to the px expected by ArkUI foreground blur. It applies
+  to the reader scene while focus is active and follows the host's blur switch.
+  Reading geometry, gestures and spread-side choices keep their existing owners.
 
 Validate every exposed behavior in one declared complete user interval, from
 its source state through return. A visible missing background, premature

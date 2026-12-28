@@ -17,7 +17,7 @@ function method(file, owner, ...names) {
 function surface(layout = 'single', direction = 'ltr') {
   const host = method('ReaderSurface', 'ReaderSurface', 'pageTap'), moves = []
   Object.assign(host, { active: true, state: { phase: 'ready', topologyRevision: 2, policy: { layout, direction } },
-    inputTopology: 2, previewIndex: -1, tapZoneResolver: null,
+    inputTopology: 2, previewIndex: -1, tapZoneResolver: null, imageFocus: null,
     session: { snapshot: () => ({ navigationRevision: 0 }), move: action => moves.push(action) },
     requestMove: action => { moves.push(action); return true }, toggleChrome: () => moves.push('menu') })
   return { host, moves }
@@ -53,7 +53,7 @@ test('paged taps at a chapter edge request the same direction as a boundary swip
   }
 })
 test('real Surface rejects blocked input', () => {
-  for (const field of ['closing', 'chromeDisposed', 'chromeCloseRequested', 'menuVisible', 'shareBusy', 'saveBusy', 'informationBusy']) {
+  for (const field of ['closing', 'chromeDisposed', 'chromeCloseRequested', 'menuVisible', 'imageMenuPreparing', 'tapZonePreviewVisible', 'shareBusy', 'saveBusy', 'informationBusy']) {
     const f = surface(); f.host[field] = true; assert.equal(f.host.pageTap(.1, .2), 'none'); assert.deepEqual(f.moves, [])
   }
 })

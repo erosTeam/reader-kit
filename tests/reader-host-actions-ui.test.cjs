@@ -56,22 +56,23 @@ test('external open is an explicit stale-guarded host action', () => {
 
 test('generic host page actions carry only an exact stale-guarded reading target', () => {
   const Chrome = methods(['selectHostAction', 'hostActionEnabled', 'menuImageTarget', 'menuImageSnapshot',
-    'menuTargetCurrent', 'dismissActionMenu', 'isImageMenuAction'])
+    'menuTargetCurrent', 'menuSelectionCurrent', 'pressedFrameCurrent', 'dismissActionMenu', 'isImageMenuAction'])
   const key = { value: 'u', copy() { return { value: this.value, copy: this.copy, equals: this.equals } },
     equals(other) { return other?.value === this.value } }
   const calls = []
   const action = { id: 'translate', label: 'Translate', enabled: true, checked: false, busy: false }
+  const menu = { id: 1, request: null }
   const chrome = new Chrome()
-  Object.assign(chrome, { active: true, moreShown: true, moreUnit: key, moreTopology: 2, moreNavigation: 7,
+  Object.assign(chrome, { active: true, actionMenu: menu, moreShown: true, moreUnit: key, moreTopology: 2, moreNavigation: 7,
     snapshot: { phase: 'ready', topologyRevision: 2, navigationRevision: 7, anchor: { sourceIndexHint: 2 }, unit: { key } },
     onHostAction: (...values) => calls.push(values) })
-  chrome.selectHostAction(action)
+  chrome.selectHostAction(action, menu)
   assert.deepEqual(calls.map(values => [values[0], values[2], values[3]]), [['translate', 7, 2]])
-  chrome.moreUnit = key; chrome.moreNavigation = 7; chrome.snapshot.navigationRevision = 8
-  chrome.selectHostAction(action)
+  chrome.moreShown = true; chrome.snapshot.navigationRevision = 8
+  chrome.selectHostAction(action, menu)
   assert.equal(calls.length, 1)
-  chrome.moreUnit = key; chrome.moreNavigation = 8; action.busy = true
-  chrome.selectHostAction(action)
+  chrome.moreNavigation = 8; action.busy = true
+  chrome.selectHostAction(action, menu)
   assert.equal(calls.length, 1)
 })
 

@@ -21,13 +21,15 @@ function evaluate(source) {
   return exports
 }
 
-function method(name) {
+function method(...names) {
   const tree = ts.createSourceFile('ReaderSurface.ets',
     surfaceSource.replace('export struct ReaderSurface', 'export class ReaderSurface'), ts.ScriptTarget.Latest, true)
   const cls = tree.statements.find(value => ts.isClassDeclaration(value) && value.name?.getText(tree) === 'ReaderSurface')
-  const member = cls.members.find(value => value.name?.getText(tree) === name)
-  assert.ok(member, name)
-  const source = member.getText(tree).replace(/^\s*@Monitor\([^\n]+\)\s*/m, '')
+  const source = names.map(name => {
+    const member = cls.members.find(value => value.name?.getText(tree) === name)
+    assert.ok(member, name)
+    return member.getText(tree).replace(/^\s*@Monitor\([^\n]+\)\s*/m, '')
+  }).join('\n')
   const out = {}
   vm.runInNewContext(ts.transpileModule(`export class Subject { ${source} }`, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -73,16 +75,22 @@ test('a new explicit revision reveals once, hides chrome, and freezes interactio
 })
 
 test('dismissal is edge-triggered and the surface gates automatic and external movement', () => {
-  const Subject = method('dismissTapZonePreview')
+  const Subject = method('dismissTapZonePreview', 'externalMove', 'menuBlocksInput', 'syncAutoRead')
   const surface = new Subject()
   const events = []
   Object.assign(surface, { tapZonePreviewVisible: true,
-    reportInteractionBusy: () => events.push('busy'), syncAutoRead: () => events.push('auto') })
+    active: true, imageFocus: null, previewIndex: -1, state: { topologyRevision: 1 }, inputTopology: 1,
+    reportInteractionBusy: () => events.push('busy'), requestMove: () => { events.push('move'); return true },
+    autoReadPolicy: { available: true }, autoReadController: {
+      isEnabled: () => true, update: (_state, _active, paused) => events.push(Boolean(paused)),
+    },
+  })
+  assert.equal(surface.externalMove('next'), false)
+  surface.syncAutoRead()
   surface.dismissTapZonePreview()
   surface.dismissTapZonePreview()
   assert.equal(surface.tapZonePreviewVisible, false)
-  assert.deepEqual(events, ['busy', 'auto'])
-  assert.match(surfaceSource, /this\.tapZonePreviewVisible \|\| this\.previewIndex >= 0/)
-  assert.match(surfaceSource, /this\.menuVisible \|\| this\.tapZonePreviewVisible \|\| this\.shareBusy/)
+  assert.equal(surface.externalMove('next'), true)
+  assert.deepEqual(events, [true, 'busy', false, 'move'])
   assert.match(surfaceSource, /\.id\('rkit-tap-zone-preview'\)/)
 })

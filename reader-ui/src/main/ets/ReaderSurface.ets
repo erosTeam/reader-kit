@@ -1,8 +1,10 @@
 import { ReaderImageEffects, ReaderImageEffectsLayer } from './ReaderImageEffects'
+import { ReaderImagePressFeedback } from './ReaderTapSequence'
 import { ReaderChromeAppearance, DEFAULT_READER_CHROME_APPEARANCE } from './ReaderChromeAppearance'
 import { ReaderSystemBarController } from './ReaderSystemBarController'
 import { ReaderModeControlParams } from './ReaderModeControl'
 import { FrameCallback, UIUtils } from '@kit.ArkUI'
+import { image } from '@kit.ImageKit'
 import { ReaderPagedSession, ReaderPagedSnapshot, ReaderReadingAnchor, ReaderUnitKey, ReaderFragment, ReaderDisplayPolicy, ReaderLayout,
   ReaderVariantPreference, ReaderProcessingPolicy, ReaderProcessingResult, ReaderPage, ReaderTemporaryVariantScope, ReaderTemporaryVariantOverride,
   ReaderInputPort, ReaderMoveIntent, ReaderImageShareTarget,
@@ -14,9 +16,9 @@ import { ReaderChrome, ReaderImageMenuRequest, ReaderRuntimePolicyIntent } from 
 import { ReaderPageStatus, READER_PERSISTENT_STATUS_BOTTOM_MARGIN_VP } from './ReaderPageStatus'
 import { ENHANCEMENT_STATUS_BUTTON_SIZE } from './ReaderEnhancementStatus'
 import { ReaderThumbnailRail } from './ReaderThumbnailRail'
-import { BusinessError } from '@kit.BasicServicesKit'
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit'
 import { Binding } from '@kit.ArkUI'
-import { ReaderEntryTransition } from './ReaderEntryTransition'
+import { ReaderEntryRect, ReaderEntryTransition } from './ReaderEntryTransition'
 import { ReaderEntryPreview, ReaderEntryPreviewSource, ReaderOpeningPreview } from './ReaderEntryPreview'
 import { ReaderTapAction } from './ReaderTapAction'
 import { ReaderTapZonePreviewRegion } from './ReaderTapZonePreviewRegion'
@@ -47,6 +49,22 @@ class ReaderChromeAfterFrame extends FrameCallback {
   private reveal: () => void
   constructor(reveal: () => void) { super(); this.reveal = reveal }
   onIdle(_remaining: number): void { this.reveal() }
+}
+
+const READER_IMAGE_FOCUS_BLUR_RADIUS_VP: number = 24
+
+class ReaderPressedImageFocus {
+  readonly request: ReaderImageMenuRequest
+  readonly pixels: image.PixelMap
+  readonly rect: ReaderEntryRect
+  readonly pressedScale: number
+
+  constructor(request: ReaderImageMenuRequest, pixels: image.PixelMap, rect: ReaderEntryRect, pressedScale: number) {
+    this.request = request
+    this.pixels = pixels
+    this.rect = rect
+    this.pressedScale = pressedScale
+  }
 }
 
 /** Reading composition only. The host owns its route, window and persistence. */
@@ -206,6 +224,15 @@ export struct ReaderSurface {
   private inputTopology: number = -1
   @Local private touching: boolean = false
   @Local private menuVisible: boolean = false
+  @Local private imageMenuPreparing: boolean = false
+  @Local private imageFocus: ReaderPressedImageFocus | null = null
+  @Local private imageFocusAmount: number = 0
+  private imageFocusBlurRadiusPx: number = 0
+  @Local private imageFocusScale: number = 1
+  private imageFocusEpoch: number = 0
+  private imagePressFeedback: ReaderImagePressFeedback = new ReaderImagePressFeedback()
+  private imageFocusReturnTouch: boolean = false
+  private openingImageFocus: boolean = false
   @Local private imageMenuRequest: ReaderImageMenuRequest | null = null
   private saveImageMenuTarget?: ReaderImageMenuTarget
   private shareImageMenuTarget?: ReaderImageMenuTarget
@@ -324,7 +351,7 @@ export struct ReaderSurface {
   private reportInteractionBusy(): void {
     const busy = this.active && !this.closing && !this.chromeDisposed &&
       // A settled zoom still blocks paging, but waiting for it to unlock would starve HD processing.
-      (this.touching || this.menuVisible || this.tapZonePreviewVisible || (this.inputLocked && !this.zoomed) ||
+      (this.touching || this.menuBlocksInput() || this.tapZonePreviewVisible || (this.inputLocked && !this.zoomed) ||
         this.entryTransition?.blocksInput() === true)
     this.session.setAutomaticPagingBusy(this.touching || this.inputLocked ||
       this.entryTransition?.blocksInput() === true)
@@ -438,6 +465,7 @@ export struct ReaderSurface {
 
   aboutToDisappear(): void {
     this.chromeDisposed = true
+    this.releaseImageFocus()
     this.temporaryVariantOverride.clear()
     this.autoReadController.close()
     this.invalidateChromeShow()
@@ -457,6 +485,7 @@ export struct ReaderSurface {
   @Monitor('active')
   onActiveChanged(): void {
     if (!this.active) {
+      this.releaseImageFocus()
       this.originalFeedbackEpoch += 1
       this.invalidateChromeShow()
       this.entryTransition?.cancel()
@@ -551,7 +580,7 @@ export struct ReaderSurface {
     // auto-read timer; prepare from the current snapshot only when enabling it.
     if (!prepareForEnable && !this.autoReadController.isEnabled()) return
     this.autoReadController.update(this.state, this.active,
-      this.touching || this.menuVisible || this.tapZonePreviewVisible || this.shareBusy || this.saveBusy ||
+      this.touching || this.menuBlocksInput() || this.tapZonePreviewVisible || this.shareBusy || this.saveBusy ||
       this.informationBusy || this.state.originalPreparing ||
       this.previewIndex >= 0 || this.inputTopology !== this.state.topologyRevision || this.inputLocked ||
       this.entryTransition?.phase === 'layout', this.autoReadPolicy.seconds, this.autoReadPolicy.targetReadiness)
@@ -604,20 +633,201 @@ export struct ReaderSurface {
     return target === undefined ? state : this.session.imageMenuSnapshot(target)
   }
 
-  private openImageMenu(windowX: number, windowY: number, target?: ReaderImageMenuTarget): boolean {
-    if (!this.active || this.closing || this.chromeCloseRequested || this.menuVisible || this.tapZonePreviewVisible ||
+  private openImageMenu(windowX: number, windowY: number, target?: ReaderImageMenuTarget,
+    pressedFrame?: ReaderPagedFrame, scale: number = 1): boolean {
+    if (!this.active || this.closing || this.chromeCloseRequested || this.menuBlocksInput() || this.tapZonePreviewVisible ||
       this.informationBusy || this.shareBusy || this.saveBusy || this.previewIndex >= 0 ||
       this.state.originalPreparing || this.state.phase !== 'ready' ||
-      (this.mediaActions === null && !this.session.informationSupported() && this.hostActions === null) ||
-      (target !== undefined && this.session.imageMenuSnapshot(target) === null)) return false
+      (this.mediaActions === null && !this.session.informationSupported() && this.hostActions === null)) return false
+    const pressed = target === undefined ? null : this.session.imageMenuSnapshot(target)
+    if (target !== undefined && pressed === null) return false
     const context = this.getUIContext()
     const rect = context.getComponentUtils().getRectangleById('rkit-reading-surface')
     const x = windowX - context.px2vp(rect.windowOffset.x)
     const y = windowY - context.px2vp(rect.windowOffset.y)
-    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 ||
-      x >= context.px2vp(rect.size.width) || y >= context.px2vp(rect.size.height)) return false
-    this.imageMenuRequest = new ReaderImageMenuRequest(x, y, target)
+    const width = context.px2vp(rect.size.width)
+    const height = context.px2vp(rect.size.height)
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= width || y >= height ||
+      this.imagePressOnChrome(windowX, windowY)) return false
+    const frame = pressed?.frames[0] ?? pressedFrame
+    const request = new ReaderImageMenuRequest(x, y, target, frame)
+    if (this.chromeAppearance.resolveImageContextMenuOptions !== undefined && deviceInfo.sdkApiVersion >= 23 &&
+      frame !== undefined && frame.asset.kind === 'original' && frame.asset.phase === 'displayed') {
+      void this.captureImageFocus(request, frame, scale)
+    } else {
+      this.imageMenuRequest = request
+    }
     return true
+  }
+
+  private imagePressOnChrome(windowX: number, windowY: number): boolean {
+    if (!this.chromeShown()) return false
+    const context = this.getUIContext()
+    const px = context.vp2px(windowX)
+    const py = context.vp2px(windowY)
+    const utils = context.getComponentUtils()
+    // During native menu teardown, hit testing can also deliver to the reader
+    // beneath a control. Only exposed image pixels can open an image menu.
+    return ['rkit-chrome-top', 'rkit-chrome-bottom'].some((id: string): boolean => {
+      const region = utils.getRectangleById(id)
+      return px >= region.windowOffset.x && px < region.windowOffset.x + region.size.width &&
+        py >= region.windowOffset.y && py < region.windowOffset.y + region.size.height
+    })
+  }
+
+  private pressedImageContentId(frame: ReaderPagedFrame): string {
+    return `rkit-entry-content-${this.entryTransition?.entryId ?? 0}-${frame.slotId}-${frame.asset.assetRequestId}`
+  }
+
+  private pressedImageVisibleRect(frame: ReaderPagedFrame, scale: number, pressedScale: number): ReaderEntryRect | null {
+    const context = this.getUIContext()
+    const utils = context.getComponentUtils()
+    const sourceId = 'rkit-image-focus-source'
+    const source = utils.getRectangleById(sourceId)
+    const content = context.getFrameNodeById(this.pressedImageContentId(frame))
+    if (content === null) return null
+    const bounds = content.getMeasuredSize()
+    const origin = content.getPositionToWindowWithTransform()
+    const x = context.vp2px(origin.x) - source.windowOffset.x
+    const y = context.vp2px(origin.y) - source.windowOffset.y
+    let top = 0
+    let bottom = source.size.height
+    if (this.chromeShown()) {
+      const header = utils.getRectangleById('rkit-chrome-top')
+      const footer = utils.getRectangleById('rkit-chrome-bottom')
+      top = Math.max(top, header.windowOffset.y + header.size.height - source.windowOffset.y)
+      if (footer.size.height > 0) bottom = Math.min(bottom, footer.windowOffset.y - source.windowOffset.y)
+    }
+    const left = Math.ceil(Math.max(0, x))
+    const right = Math.floor(Math.min(source.size.width, x + bounds.width * scale * pressedScale))
+    const clippedTop = Math.ceil(Math.max(top, y))
+    const clippedBottom = Math.floor(Math.min(bottom, y + bounds.height * scale * pressedScale))
+    const region = new ReaderEntryRect(left, clippedTop, right - left, clippedBottom - clippedTop)
+    return region.valid() ? region : null
+  }
+
+  private async captureImageFocus(request: ReaderImageMenuRequest, frame: ReaderPagedFrame, scale: number): Promise<void> {
+    const snapshot = this.session.snapshot()
+    const epoch = ++this.imageFocusEpoch
+    const context = this.getUIContext()
+    // Preparing the focus pauses input independently of a native menu. A
+    // rejected request or deactivation can release preparation before ArkUI
+    // ever accepts the request or emits a disappearance callback.
+    this.imageMenuPreparing = true
+    this.imagePressFeedback.hold(this.pressedImageContentId(frame))
+    this.reportInteractionBusy()
+    this.syncAutoRead()
+    try {
+      const localScale = context.getComponentUtils().getRectangleById(this.pressedImageContentId(frame)).scale.x
+      const pressedScale = Number.isFinite(localScale) && localScale >= 0.94 && localScale <= 1 ? localScale : 1
+      const region = this.pressedImageVisibleRect(frame, scale, pressedScale)
+      if (region !== null) {
+        // Crop the actual composited page before reading pixels. This preserves
+        // the visible zoom, filters, rotation and scrolling seam without loading
+        // the whole source image or capturing the controls.
+        const pixels = await context.getComponentSnapshot().get('rkit-image-focus-source', {
+          region: { left: region.x, top: region.y, right: region.x + region.width, bottom: region.y + region.height },
+        })
+        if (this.imageFocusCurrent(epoch, snapshot, request)) {
+          const focus = new ReaderPressedImageFocus(request, pixels, new ReaderEntryRect(
+            context.px2vp(region.x), context.px2vp(region.y), context.px2vp(region.width), context.px2vp(region.height)),
+            pressedScale)
+          this.imageFocus = focus
+          this.revealImageFocus(focus)
+          return
+        }
+        void pixels.release().catch((): void => {})
+      }
+    } catch (_error) {
+      // A stale or temporarily unavailable render surface keeps the media menu usable.
+    }
+    if (this.imageFocusCurrent(epoch, snapshot, request)) this.imageMenuRequest = request
+    else if (epoch === this.imageFocusEpoch) this.releaseImageFocus()
+  }
+
+  private imageFocusCurrent(epoch: number, from: ReaderPagedSnapshot, request: ReaderImageMenuRequest): boolean {
+    const current = this.session.snapshot()
+    const frame = request.pressedFrame
+    return this.imageMenuPreparing && !this.menuVisible && this.active && !this.closing &&
+      !this.chromeCloseRequested && epoch === this.imageFocusEpoch &&
+      current.phase === 'ready' && current.unit !== null && from.unit?.key.equals(current.unit.key) === true &&
+      current.navigationRevision === from.navigationRevision && current.topologyRevision === from.topologyRevision &&
+      (request.target !== undefined ? this.session.imageMenuSnapshot(request.target) !== null : frame === undefined ||
+        current.frames.some(value => value.slotId === frame.slotId && value.part.fragment === frame.part.fragment &&
+          value.asset.assetRequestId === frame.asset.assetRequestId && value.asset.phase === 'displayed'))
+  }
+
+  private revealImageFocus(focus: ReaderPressedImageFocus): void {
+    if (this.imageFocus !== focus || this.openingImageFocus) return
+    this.openingImageFocus = true
+    const epoch = this.imageFocusEpoch
+    const from = this.session.snapshot()
+    const context = this.getUIContext()
+    context.postFrameCallback(new ReaderChromeAfterFrame((): void => {
+      if (epoch !== this.imageFocusEpoch) return
+      if (this.imageFocusCurrent(epoch, from, focus.request)) this.imageMenuRequest = focus.request
+      else this.releaseImageFocus()
+    }))
+  }
+
+  private releaseImageFocus(): void {
+    this.imagePressFeedback.release(this.active && !this.closing && !this.chromeDisposed)
+    this.imageFocusReturnTouch = false
+    const preparing = this.imageMenuPreparing
+    this.imageMenuPreparing = false
+    if (preparing) this.imageMenuRequest = null
+    this.imageFocusEpoch += 1
+    this.openingImageFocus = false
+    this.imageFocusAmount = 0
+    this.imageFocusScale = 1
+    const focus = this.imageFocus
+    this.imageFocus = null
+    if (focus !== null) void focus.pixels.release().catch((): void => {})
+    if ((preparing || focus !== null) && !this.chromeDisposed) {
+      this.reportInteractionBusy()
+      this.syncAutoRead()
+    }
+  }
+
+  private menuBlocksInput(): boolean {
+    return this.menuVisible || this.imageMenuPreparing || this.imageFocus !== null
+  }
+
+  private updateMenuVisibility(visible: boolean, imageMenu: boolean = false): void {
+    this.menuVisible = visible
+    this.imageFocusReturnTouch = false
+    if (visible && imageMenu) {
+      this.imageMenuPreparing = false
+      const focus = this.imageFocus
+      if (focus !== null) {
+        const context = this.getUIContext()
+        // ArkUI foreground blur uses px. Convert once for the menu's window
+        // so press focus has its own density-independent radius.
+        this.imageFocusBlurRadiusPx = context.vp2px(READER_IMAGE_FOCUS_BLUR_RADIUS_VP)
+        // The native popup owns the single haptic request. Its appearance is
+        // also the start of the visible rebound and the backdrop blur.
+        context.animateTo({ duration: 205, curve: Curve.FastOutSlowIn }, (): void => {
+          this.imagePressFeedback.release(false)
+          this.imageFocusScale = 1.055 / focus.pressedScale
+          this.imageFocusAmount = 1
+        })
+      } else this.imagePressFeedback.release(true)
+    }
+    if (visible && !imageMenu && this.imageMenuPreparing) this.releaseImageFocus()
+    if (!visible && imageMenu && this.imageFocus !== null && this.imageFocusAmount > 0) {
+      const epoch = ++this.imageFocusEpoch
+      const restScale = 1 / this.imageFocus.pressedScale
+      this.getUIContext().animateTo({ duration: 200, curve: Curve.FastOutSlowIn, onFinish: (): void => {
+        if (epoch === this.imageFocusEpoch) this.releaseImageFocus()
+      } }, (): void => {
+        this.imageFocusScale = restScale
+        this.imageFocusAmount = 0
+      })
+    } else if (!visible && imageMenu) {
+      this.releaseImageFocus()
+    }
+    this.reportInteractionBusy()
+    this.syncAutoRead()
   }
 
   private async saveImage(choice: ReaderImageSaveChoice, target?: ReaderImageMenuTarget): Promise<void> {
@@ -848,6 +1058,7 @@ export struct ReaderSurface {
   @Monitor('closing')
   onClosingChanged(): void {
     if (this.closing) {
+      this.releaseImageFocus()
       this.temporaryVariantOverride.clear()
       this.originalFeedbackEpoch += 1
       this.session.cancelOriginalPreparations()
@@ -864,6 +1075,7 @@ export struct ReaderSurface {
   private requestClose(): void {
     const context = ReaderCloseContext.fromViewport(this.state, this.getUIContext())
     this.chromeCloseRequested = true
+    this.releaseImageFocus()
     this.originalFeedbackEpoch += 1
     this.session.cancelOriginalPreparations()
     this.autoReadController.stop()
@@ -1009,11 +1221,26 @@ export struct ReaderSurface {
     )
   }
 
+  private handleReaderTouch(event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      // The native mask owns the dismissal gesture. Only a fresh pointer
+      // sequence in the reader can take over while the image returns.
+      this.imageFocusReturnTouch = event.touches.length === 1 && !this.menuVisible &&
+        !this.imageMenuPreparing && this.imageFocus !== null
+    } else if (event.type === TouchType.Cancel || event.touches.length > 1) {
+      this.imageFocusReturnTouch = false
+    }
+    this.touching = event.type !== TouchType.Up && event.type !== TouchType.Cancel
+    this.reportInteractionBusy()
+    this.syncAutoRead()
+  }
+
   private pageTap(x: number, y: number): ReaderTapAction {
     if (!this.active || this.closing || this.chromeDisposed || this.chromeCloseRequested ||
-      this.menuVisible ||
+      this.menuVisible || this.imageMenuPreparing || (this.imageFocus !== null && !this.imageFocusReturnTouch) ||
       this.shareBusy || this.saveBusy || this.informationBusy || this.tapZonePreviewVisible || this.previewIndex >= 0 ||
       !Number.isFinite(x) || !Number.isFinite(y)) return 'none'
+    this.imageFocusReturnTouch = false
     const continuous = this.state.policy.layout === 'continuous'
     const session = this.session
     const topology = this.state.topologyRevision
@@ -1060,7 +1287,7 @@ export struct ReaderSurface {
 
   private externalMove(intent: ReaderMoveIntent, continuousViewport: boolean = true): boolean {
     if (!this.active || this.closing || this.chromeDisposed || this.chromeCloseRequested ||
-      this.touching || this.menuVisible || this.shareBusy || this.saveBusy || this.informationBusy ||
+      this.touching || this.menuBlocksInput() || this.shareBusy || this.saveBusy || this.informationBusy ||
       this.tapZonePreviewVisible || this.previewIndex >= 0 ||
       this.inputLocked) return false
     if (this.entryTransition?.phase === 'layout') this.entryTransition.cancel()
@@ -1209,7 +1436,8 @@ export struct ReaderSurface {
     }
   }
 
-  build() {
+  @Builder
+  private ReaderScene() {
     Stack({ alignContent: Alignment.Bottom }) {
       // The canvas and Reader body have distinct transition owners. A host can
       // fade this backdrop while a root proxy owns the moving image, without
@@ -1232,6 +1460,8 @@ export struct ReaderSurface {
         Stack() {
         if (this.state.policy.layout === 'continuous') {
           ReaderContinuousSurface({
+            imagePressFeedback: this.chromeAppearance.resolveImageContextMenuOptions !== undefined && deviceInfo.sdkApiVersion >= 23
+              ? this.imagePressFeedback : null,
             loadingInk: this.loadingInk ?? this.canvasForeground,
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
             doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
@@ -1239,7 +1469,8 @@ export struct ReaderSurface {
             webtoonWidthRatio: this.webtoonWidthRatio, webtoonTurnDistanceRatio: this.webtoonTurnDistanceRatio,
             snapshot: this.state, active: this.active,
             autoScrollSpeed: this.autoScrollSpeed,
-            autoScrollPaused: this.menuVisible || this.touching || this.shareBusy || this.saveBusy || this.informationBusy ||
+            autoScrollPaused: this.menuBlocksInput() || this.touching ||
+              this.shareBusy || this.saveBusy || this.informationBusy ||
               this.previewIndex >= 0 || this.tapZonePreviewVisible,
             onAutoScrollStop: this.onAutoScrollStop,
             zoomResetCommand: this.zoomResetCommand,
@@ -1257,7 +1488,8 @@ export struct ReaderSurface {
               this.session.retryContinuousContinuation(key, topology, navigation)
             },
             onImageLongPress: !this.chromeAppearance.compactMoreActions ? undefined :
-              (x: number, y: number, target: ReaderImageMenuTarget): boolean => this.openImageMenu(x, y, target),
+              (x: number, y: number, target: ReaderImageMenuTarget, scale?: number): boolean =>
+                this.openImageMenu(x, y, target, undefined, scale),
             onTap: (x: number, y: number): ReaderTapAction => {
               const action = this.pageTap(x, y)
               if (this.autoScrollSpeed > 0 && (action === 'next' || action === 'previous')) this.onAutoScrollStop()
@@ -1286,6 +1518,8 @@ export struct ReaderSurface {
           })
         } else {
           ReaderPagerSurface({
+            imagePressFeedback: this.chromeAppearance.resolveImageContextMenuOptions !== undefined && deviceInfo.sdkApiVersion >= 23
+              ? this.imagePressFeedback : null,
             fitPagedImageDecode: this.fitPagedImageDecode,
             imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,
             loadingInk: this.loadingInk ?? this.canvasForeground,
@@ -1307,7 +1541,8 @@ export struct ReaderSurface {
               this.requestBoundaryChapter(direction, topology, navigation)
             },
             onImageLongPress: !this.chromeAppearance.compactMoreActions ? undefined :
-              (x: number, y: number): boolean => this.openImageMenu(x, y),
+              (x: number, y: number, frame?: ReaderPagedFrame, scale?: number): boolean =>
+                this.openImageMenu(x, y, undefined, frame, scale),
             onTap: (x: number, y: number): void => { this.pageTap(x, y) },
             onPrepareTarget: (index: number, topology: number, navigation: number,
               adjacentEdge?: 'retire-spare' | 'prepare'): void => {
@@ -1335,7 +1570,7 @@ export struct ReaderSurface {
             },
           })
         }
-        }.width('100%').height('100%').opacity(this.contentOpacity)
+        }.width('100%').height('100%').opacity(this.contentOpacity).id('rkit-image-focus-source')
       }
       if (this.state.error.length > 0) {
         Column({ space: 16 }) {
@@ -1377,6 +1612,9 @@ export struct ReaderSurface {
         },
         snapshot: this.state, active: this.active, visible: this.chromeShown(),
         imageMenuRequest: this.imageMenuRequest,
+        onImageMenuRejected: (request: ReaderImageMenuRequest): void => {
+          if (this.imageMenuPreparing && request === this.imageMenuRequest) this.releaseImageFocus()
+        },
         resolveImageMenuTarget: (target: ReaderImageMenuTarget): ReaderPagedSnapshot | null =>
           this.session.imageMenuSnapshot(target),
         thumbnailRailMounted: this.thumbnailRailMounted(),
@@ -1441,9 +1679,7 @@ export struct ReaderSurface {
         },
         onInformation: (frame: ReaderPagedFrame, target?: ReaderImageMenuTarget): void => { void this.showInformation(frame, target) },
         onShare: (target?: ReaderImageMenuTarget): void => { void this.shareImage(target) },
-        onMenuVisible: (visible: boolean): void => {
-          this.menuVisible = visible; this.reportInteractionBusy(); this.syncAutoRead()
-        },
+        onMenuVisible: (visible: boolean, imageMenu?: boolean): void => { this.updateMenuVisibility(visible, imageMenu) },
         onThumbnails: (): void => { this.toggleThumbnails() },
         onPolicy: (policy: ReaderDisplayPolicy, intent: ReaderRuntimePolicyIntent): void => {
           this.applyPolicy(policy, intent)
@@ -1488,12 +1724,30 @@ export struct ReaderSurface {
         this.PersistentPageStatus(this.pageStatusBottomMargin())
       }
       }.width('100%').height('100%').opacity(this.bodyOpacity)
-    }.width('100%').height('100%').backgroundColor(Color.Transparent).id('rkit-reading-surface')
-      .onTouch((event: TouchEvent): void => {
-        this.touching = event.type !== TouchType.Up && event.type !== TouchType.Cancel
-        this.reportInteractionBusy()
-        this.syncAutoRead()
-      })
+    }.width('100%').height('100%').backgroundColor(Color.Transparent)
+      .blur(this.chromeAppearance.disableControlBlur ? 0 : this.imageFocusBlurRadiusPx * this.imageFocusAmount)
+  }
+
+  @Builder
+  private PressedImage(focus: ReaderPressedImageFocus) {
+    Image(focus.pixels).syncLoad(true)
+      .width(focus.rect.width).height(focus.rect.height).objectFit(ImageFit.Fill)
+      .position({ x: focus.rect.x, y: focus.rect.y })
+      .scale({ x: this.imageFocusScale, y: this.imageFocusScale,
+        centerX: Math.max(0, Math.min(focus.rect.width, focus.request.x - focus.rect.x)),
+        centerY: Math.max(0, Math.min(focus.rect.height, focus.request.y - focus.rect.y)) })
+      .translate({ y: -9 * this.imageFocusAmount })
+      .shadow({ radius: 12 * this.imageFocusAmount, color: '#40000000', offsetY: 3 * this.imageFocusAmount })
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+      .id('rkit-pressed-image-preview')
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      this.ReaderScene()
+      if (this.imageFocus !== null) this.PressedImage(this.imageFocus)
+    }.width('100%').height('100%').clip(true).id('rkit-reading-surface')
+      .onTouch((event: TouchEvent): void => { this.handleReaderTouch(event) })
   }
 
   @Builder
