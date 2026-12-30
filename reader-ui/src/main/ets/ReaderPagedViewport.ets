@@ -171,6 +171,7 @@ export struct ReaderPagedViewport {
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param pageGap: number = 0
+  @Param turnOffset: number = 0
   @Param fitPagedImageDecode: boolean = false
   @Param imageScaleType: number = 1
   @Param zoomStart: number = 1
@@ -754,6 +755,8 @@ export struct ReaderPagedViewport {
     .alignContent(Alignment.Center)
     .width('100%').height('100%')
     .clip(true)
+    .translate({ x: this.snapshot.policy.pagingAxis === 'vertical' ? 0 : this.turnOffset,
+      y: this.snapshot.policy.pagingAxis === 'vertical' ? this.turnOffset : 0 })
     .id(this.selected ? 'rkit-image-viewport' : `rkit-cached-viewport-${this.snapshot.displayIndex}`)
     .onVisibleAreaChange([0], (_expanding: boolean, ratio: number): void => {
       const onScreen = ratio > 0

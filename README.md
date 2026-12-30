@@ -232,6 +232,10 @@ The following are existing preservation requirements, not new feature work:
   target of their Swiper animation; controller commands name their own target.
   A matching change consumes that turn once. An already claimed turn can
   finish across a newer press, and the new swipe must claim its own target.
+  Paged spacing defaults to zero. Native Swiper spacing separates turns,
+  except when split halves occur in the pager. Those halves must meet without
+  a gap, so only other seams move outward. Within a spread, split columns
+  use the host gap and joined columns always meet.
   Spread pairing and split-page decisions remain chapter-local. Hosts without
   verified adjacent-unit preparation retain their original optional capability.
   The optional forward-boundary event comes from an explicit turn beyond the

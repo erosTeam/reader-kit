@@ -1,4 +1,5 @@
-import { FrameCallback } from '@kit.ArkUI'
+import { hasSplitWideSeam, normalizedReaderPageGap, pagedTransitionOffset } from './ReaderPageGap'
+import { FrameCallback, UIUtils } from '@kit.ArkUI'
 import { ReaderImagePressFeedback } from './ReaderTapSequence'
 import { ReaderImageEffects } from './ReaderImageEffects'
 import { ReaderPagedSnapshot, ReaderFragment, ReaderPagedFrame, ReaderPagedItemSnapshot } from '@reader-kit/core'
@@ -39,6 +40,7 @@ class ReaderPagerRenderItem {
   nativeKey: string
   @Trace snapshot: ReaderPagedSnapshot
   @Trace selected: boolean = false
+  @Trace turnOffset: number = 0
 
   publish(source: ReaderPagedSnapshot, displayIndex: number): void {
     const previous = this.snapshot
@@ -105,6 +107,10 @@ class ReaderPagerDataSource implements IDataSource {
       this.items[index] = item
       this.indexesByKey.set(identity.key, index)
     }
+    return this.items[index]
+  }
+  // A scroll notification must never materialize an offscreen LazyForEach item.
+  rendered(index: number): ReaderPagerRenderItem | undefined {
     return this.items[index]
   }
   registerDataChangeListener(listener: DataChangeListener): void {
@@ -324,10 +330,45 @@ struct ReaderNativePager {
   private identities: ReaderPagerIdentityMap = new ReaderPagerIdentityMap()
   private pageSource: ReaderPagerDataSource = new ReaderPagerDataSource()
 
+  @Local private mixedGaps: boolean = false
+  private gapIdentities: ReaderPagerItemIdentity[] = []
+  private shifted: Set<ReaderPagerRenderItem> = new Set()
+
+  private clearOffsets(): void {
+    if (this.shifted.size === 0) return
+    this.shifted.forEach((item: ReaderPagerRenderItem): void => { item.turnOffset = 0 })
+    this.shifted.clear()
+  }
+
+  @Monitor('pageGap')
+  updateSpacing(): void {
+    this.clearOffsets()
+    this.mixedGaps = normalizedReaderPageGap(this.pageGap) > 0 && hasSplitWideSeam(this.snapshot.pagerKeys)
+  }
+
+  // Native spacing would clip the incoming half before it could be pulled back
+  // into view. Start flush and only push ordinary seams outwards.
+  private readonly scrollItem: ContentDidScrollCallback =
+    (_selectedIndex: number, index: number, position: number, mainAxisLength: number): void => {
+      if (!this.mixedGaps || !this.active || mainAxisLength <= 0) return
+      const item = this.pageSource.rendered(index)
+      if (item === undefined) return
+      const policy = this.snapshot.policy
+      const offset = pagedTransitionOffset(this.snapshot.pagerKeys, index, position, this.pageGap,
+        policy.pagingAxis === 'vertical', policy.direction === 'rtl')
+      if (item.turnOffset === offset) return
+      this.shifted.add(item)
+      UIUtils.applySync((): void => { item.turnOffset = offset })
+    }
+
   private syncPageItems(): void {
     const unit = this.snapshot.unit?.key
     const identities = this.identities.update(this.snapshot.pagerKeys, this.snapshot.pagerIndex,
       this.snapshot.topologyRevision, JSON.stringify(unit === undefined ? [] : [unit.scope, unit.work]))
+    if (identities !== this.gapIdentities) {
+      this.gapIdentities = identities
+      this.updateSpacing()
+    }
     this.pageSource.update(identities, this.snapshot)
   }
   private controller: SwiperController = new SwiperController()
@@ -405,6 +446,7 @@ struct ReaderNativePager {
     this.reportExternalLock()
   }
   aboutToDisappear(): void {
+    this.clearOffsets()
     if (this.pendingChange !== 0) clearTimeout(this.pendingChange)
     this.pendingChange = 0
     this.claimedTurn = null
@@ -451,6 +493,8 @@ struct ReaderNativePager {
   @Monitor('active')
   onActiveChanged(): void {
     if (!this.active) {
+      // An interrupted Swiper can lose its final scroll and animation callbacks.
+      this.clearOffsets()
       this.inputLocked = false
       this.moving = false
       this.gestureTopology = -1
@@ -617,7 +661,7 @@ struct ReaderNativePager {
           pageGap: this.pageGap, fitPagedImageDecode: this.fitPagedImageDecode,
           imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,
           viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight,
-          snapshot: item.snapshot,
+          snapshot: item.snapshot, turnOffset: item.turnOffset,
           entryTransition: item.selected ? this.entryTransition : null,
           selected: item.selected,
           active: this.active && !this.moving && item.selected,
@@ -652,6 +696,8 @@ struct ReaderNativePager {
       }, (item: ReaderPagerRenderItem): string => readerElementKey(item.nativeKey))
     }
     .index(this.snapshot.pagerIndex)
+    .itemSpace(this.mixedGaps ? 0 : normalizedReaderPageGap(this.pageGap))
+    .onContentDidScroll(this.mixedGaps ? this.scrollItem : undefined)
     .vertical(this.snapshot.policy.pagingAxis === 'vertical')
     .direction(this.snapshot.policy.pagingAxis !== 'vertical' && this.snapshot.policy.direction === 'rtl' ?
       Direction.Rtl : Direction.Ltr)
@@ -692,9 +738,13 @@ struct ReaderNativePager {
     })
     .onScrollStateChanged((state: ScrollState): void => {
       if (state !== ScrollState.Idle) this.entryTransition?.cancel()
+      if (state === ScrollState.Idle) this.clearOffsets()
       this.moving = state !== ScrollState.Idle
     })
-    .onAnimationEnd((index: number): void => { this.finishNativeAnimation(index) })
+    .onAnimationEnd((index: number): void => {
+      this.clearOffsets()
+      this.finishNativeAnimation(index)
+    })
     .onChange((index: number): void => { this.queueSelection(index) })
     // 9791242 keeps child geometry tied to the measured Swiper. Before that
     // first area callback, its 1x1 children cannot display their own feedback
