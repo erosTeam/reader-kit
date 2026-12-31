@@ -40,8 +40,8 @@ const viewport = read('ReaderPagedViewport')
 const code = [
   ...read('ReaderImageEffects').filter(n => !ts.isStructDeclaration(n)).map(executable),
   executable(viewport.find(n => n.name?.text === 'ReaderImageDecodeModifier')),
-  subject(viewport, 'ReaderPagedImage', ['paperTextureSize', 'paperReady', 'invertsBeforePaperTone',
-    'drawablePaperFilter', 'drawableModifier', 'build']),
+  subject(viewport, 'ReaderPagedImage', ['paperTextureSize', 'paperReady', 'resolvedInvertedPaperChannels',
+    'invertsBeforePaperTone', 'drawablePaperFilter', 'drawableModifier', 'build']),
   subject(read('ReaderHdrImage'), 'ReaderHdrImage', ['paperColorModifier', 'build']),
   subject(read('ReaderSurface'), 'ReaderSurface', ['ReaderScene']),
   'export { ReaderImageDecodeModifier, ReaderSurfaceSubject, ReaderPagedImageSubject, ReaderHdrImageSubject }',
@@ -54,7 +54,11 @@ function channels(color) {
   if (color.startsWith('#')) return color.slice(-6).match(/../g).map(hex => parseInt(hex, 16))
   return color.match(/\d+/g).map(Number)
 }
-function harness() {
+function parseColor(value) {
+  const [red, green, blue] = channels(value)
+  return { red, green, blue }
+}
+function harness(resourceColor = parseColor) {
   const nodes = []
   let parent
   const component = type => (...args) => {
@@ -77,10 +81,7 @@ function harness() {
   script.runInNewContext({
     exports: api, ...Object.fromEntries(components.map(type => [type, component(type)])),
     ColorFilter: class { constructor(matrix) { this.matrix = Array.from(matrix) } },
-    ColorMetrics: { resourceColor(value) {
-      const [red, green, blue] = channels(value)
-      return { red, green, blue }
-    } },
+    ColorMetrics: { resourceColor },
     Color: names, BlendMode: names, BlendApplyType: names, HitTestMode: names, ImageRepeat: names,
     Alignment: names, ThemeColorMode: names, FlexAlign: names, ImageFit: names, $r: key => key
   })
@@ -132,9 +133,12 @@ function pixel(filter, value) {
   return [0, 5, 10, 15].map(i => Math.round(input.reduce((sum, x, j) => sum + x * filter.matrix[i + j], 0)))
 }
 
-test('one quantization supplies both white points, preserves ink and clears stale pairs', () => {
+test('one quantization supplies both white points, preserves ink and clears stale channels and filters', () => {
   const { api, effects } = harness()
   assert.equal(api.READER_PAPER_TEXTURE_TILE_SIZE, 192)
+  const invalid = [NaN, Infinity, -Infinity]
+  assert.deepEqual(Array.from(api.resolvePaperToneChannels(invalid, 1)), [0, 0, 0])
+  assert.deepEqual(Array.from(api.resolvePaperToneChannels(invalid, 0.5)), [128, 128, 128])
   for (const [rgb, strength, expected] of [
     [[237, 198, 157], 0.6, [244, 221, 196]], [[-8, 120, 300], 0.5, [128, 188, 255]],
     [[-8, 120, 300], 2, [0, 120, 255]], [[0, 1, 2], -1, [255, 255, 255]]
@@ -142,6 +146,7 @@ test('one quantization supplies both white points, preserves ink and clears stal
     assert.deepEqual(Array.from(api.resolvePaperToneChannels(rgb, strength)), expected)
     if (strength <= 0) continue
     api.applyReaderPaperTone(effects, rgb, strength)
+    assert.deepEqual(Array.from(effects.paperToneChannels), expected)
     assert.deepEqual(channels(effects.paperToneColor), expected)
     assert.deepEqual([0, 6, 12, 18].map(i => effects.paperColorFilter.matrix[i]), [...expected.map(x => x / 255), 1])
     assert.deepEqual(pixel(effects.paperColorFilter, 255), [...expected, 255])
@@ -151,6 +156,7 @@ test('one quantization supplies both white points, preserves ink and clears stal
     api.applyReaderPaperTone(effects, [20, 30, 40], 1)
     api.applyReaderPaperTone(effects, tone, strength)
     assert.equal(effects.paperToneColor, undefined)
+    assert.equal(effects.paperToneChannels, undefined)
     assert.equal(effects.paperColorFilter, undefined)
   }
 })
@@ -203,11 +209,13 @@ test('both layouts capture one fixed texture over the pages and isolate only the
   }
 })
 
-test('SDR and HDR invert before tone, grayscale together and never double the fibers', () => {
+test('SDR and HDR invert using the stored bytes without parsing colors or doubling fibers', t => {
+  const resourceColor = t.mock.fn(parseColor)
   for (const inverted of [false, true]) for (const grayscale of [false, true]) {
-    const { effects, page, nodes } = harness()
+    const { effects, page, nodes } = harness(resourceColor)
     Object.assign(effects, { inverted, grayscale })
     page()
+    assert.equal(resourceColor.mock.callCount(), 0)
     assert.equal(fibers(nodes).length, 0)
     assert.equal(offscreen(nodes).length, 0)
     const images = nodes.filter(n => n.type === 'Image')
@@ -222,6 +230,38 @@ test('SDR and HDR invert before tone, grayscale together and never double the fi
       assert.equal(content.invert[0], 0)
     }
   }
+})
+
+test('manual paper colors disable outer inversion only when their channels resolve', t => {
+  for (const result of ['valid', 401, 180003, 'invalid']) {
+    const resourceColor = t.mock.fn(value => {
+      if (typeof result === 'number') throw Object.assign(new Error('Color lookup failed'), { code: result })
+      return result === 'valid' ? parseColor(value) : { red: 12, green: NaN, blue: 34 }
+    })
+    const { effects, page, nodes } = harness(resourceColor)
+    Object.assign(effects, { inverted: true, paperToneChannels: undefined, paperToneColor: '#FFF4DDC4' })
+    assert.doesNotThrow(() => page())
+    assert.equal(resourceColor.mock.calls[0].arguments[0], effects.paperToneColor)
+    assert.equal(nodes.find(n => n.invert).invert[0], result === 'valid' ? 0 : 1)
+    const images = nodes.filter(n => n.type === 'Image')
+    assert.deepEqual(images.map(n => n.args[0]), ['original', 'hdr'])
+    for (const image of images) {
+      const filter = image.colorFilter[0]
+      if (result === 'valid') assert.deepEqual(pixel(filter, 0), [244, 221, 196, 255])
+      else assert.equal(filter, effects.paperColorFilter)
+    }
+  }
+})
+
+test('zero strength and opacity turn off both fiber layers without a per-image fallback', () => {
+  const { api, effects, scene, page, nodes } = harness()
+  effects.paperTextureOpacity = 0
+  api.applyReaderPaperTone(effects, [237, 198, 157], 0)
+  assert.equal(api.usesFullscreenPaperTexture(effects), false)
+  scene('continuous')
+  page()
+  assert.equal(fibers(nodes).length, 0)
+  assert.equal(offscreen(nodes).length, 0)
 })
 
 test('legacy hosts keep local fibers and inversion, disabled paper leaves the canvas and pages alone', () => {

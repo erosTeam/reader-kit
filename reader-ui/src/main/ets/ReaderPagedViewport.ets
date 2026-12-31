@@ -2029,21 +2029,44 @@ export struct ReaderPagedImage {
   }
 
   @Computed
+  private get resolvedInvertedPaperChannels(): number[] | undefined {
+    if (!this.imageEffects.inverted || !this.paperReady || !usesFullscreenPaperTexture(this.imageEffects)) {
+      return undefined
+    }
+    let rgb = this.imageEffects.paperToneChannels
+    if (rgb === undefined) {
+      // Only manually paired colors need parsing. Keep outer inversion if
+      // the host resource is unavailable or its color cannot be resolved.
+      const tone = this.imageEffects.paperToneColor
+      if (tone === undefined) return undefined
+      try {
+        const color = ColorMetrics.resourceColor(tone)
+        rgb = [color.red, color.green, color.blue]
+      } catch (_) {
+        return undefined
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      if (!Number.isInteger(rgb[i]) || rgb[i] < 0 || rgb[i] > 255) return undefined
+    }
+    return rgb
+  }
+
+  @Computed
   private get invertsBeforePaperTone(): boolean {
-    return this.imageEffects.inverted && this.paperReady && usesFullscreenPaperTexture(this.imageEffects)
+    return this.resolvedInvertedPaperChannels !== undefined
   }
 
   @Computed
   private get drawablePaperFilter(): ColorFilter | undefined {
     if (!this.paperReady) return undefined
-    const tone = this.imageEffects.paperToneColor
-    if (!this.invertsBeforePaperTone || tone === undefined) return this.imageEffects.paperColorFilter
+    const rgb = this.resolvedInvertedPaperChannels
+    if (rgb === undefined) return this.imageEffects.paperColorFilter
     // Inverting a warm, filtered white would leave blue ink. Fold inversion
     // into both native images as k * (1 - x), then grayscale as on the canvas.
-    const color = ColorMetrics.resourceColor(tone)
-    const r = color.red / 255
-    const g = color.green / 255
-    const b = color.blue / 255
+    const r = rgb[0] / 255
+    const g = rgb[1] / 255
+    const b = rgb[2] / 255
     return new ColorFilter([
       -r, 0, 0, 0, r,
       0, -g, 0, 0, g,

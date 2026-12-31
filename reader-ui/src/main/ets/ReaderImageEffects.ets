@@ -11,6 +11,7 @@ export class ReaderImageEffects {
   dimOpacity: number = 0
   paperTexture: ResourceStr | undefined = undefined
   paperToneColor: ResourceColor | undefined = undefined
+  paperToneChannels: number[] | undefined = undefined
   paperColorFilter: ColorFilter | undefined = undefined
   paperTextureOpacity: number = 0
 }
@@ -20,7 +21,8 @@ export function resolvePaperToneChannels(tone: number[], strength: number): numb
   const amount = strength > 0 ? Math.min(1, strength) : 0
   const channels: number[] = []
   for (let i = 0; i < 3; i++) {
-    const channel = tone[i] < 255 ? Math.max(0, tone[i]) : 255
+    const raw = tone[i]
+    const channel = Number.isFinite(raw) ? Math.max(0, Math.min(255, raw)) : 0
     channels.push(Math.round(255 * (1 - amount * (1 - channel / 255))))
   }
   return channels
@@ -30,10 +32,12 @@ export function applyReaderPaperTone(effects: ReaderImageEffects, tone: number[]
   if (tone === undefined || tone.length < 3 || !(strength > 0) ||
     !Number.isFinite(tone[0]) || !Number.isFinite(tone[1]) || !Number.isFinite(tone[2])) {
     effects.paperToneColor = undefined
+    effects.paperToneChannels = undefined
     effects.paperColorFilter = undefined
     return
   }
   const rgb = resolvePaperToneChannels(tone, strength)
+  effects.paperToneChannels = rgb
   effects.paperToneColor = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`
   effects.paperColorFilter = new ColorFilter([
     rgb[0] / 255, 0, 0, 0, 0,

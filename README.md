@@ -77,13 +77,20 @@ The native original owns loading, geometry, media actions and fallback throughou
 [shared HDR image](reader-ui/src/main/ets/ReaderHdrImage.ets).
 
 Hosts own paper presets, black-on-transparent fiber assets and strength. Set
-`ReaderImageEffects.paperTexture` and `paperTextureOpacity`, then call
-`applyReaderPaperTone(effects, tone, strength)` with the preset RGB and normalized
-strength. It sets the opaque `paperToneColor` and the SDR/HDR `paperColorFilter`
-together, clearing both for a missing or invalid tone or nonpositive strength.
-`resolvePaperToneChannels(tone, strength)` clamps RGB to 0–255 and strength to
-0–1, then rounds each interpolated channel once. Use these same bytes for any
-manual pairing so a white page edge matches a white canvas.
+`ReaderImageEffects.paperTexture` and keep `paperTextureOpacity` equal to the
+normalized `strength` passed to `applyReaderPaperTone(effects, tone, strength)`.
+At zero, set both to zero so full-screen fibers switch off without falling
+back to per-image fibers.
+
+The helper stores the quantized RGB bytes in `paperToneChannels` as the single
+source for the opaque `paperToneColor` and the normal and inverted SDR/HDR
+filters. A missing or invalid tone or nonpositive strength clears the channels,
+color and `paperColorFilter` together. `resolvePaperToneChannels(tone, strength)`
+treats non-finite channels as zero, clamps RGB to 0–255 and strength to 0–1,
+then rounds each interpolated channel once. Use the same bytes for manual
+pairing so a white page edge matches a white canvas. If a manually supplied
+color has no channels and cannot be resolved, the page keeps the host filter
+and applies inversion on the outer image layer.
 
 `usesFullscreenPaperTexture(effects)` selects the default full-screen path in
 `ReaderSurface` when a texture, positive opacity and `paperToneColor` are all
