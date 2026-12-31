@@ -1,4 +1,4 @@
-import { ReaderImageEffects, ReaderImageEffectsLayer } from './ReaderImageEffects'
+import { ReaderImageEffects, READER_PAPER_TEXTURE_TILE_SIZE, usesFullscreenPaperTexture } from './ReaderImageEffects'
 import { ReaderImagePressFeedback } from './ReaderTapSequence'
 import { ReaderChromeAppearance, DEFAULT_READER_CHROME_APPEARANCE } from './ReaderChromeAppearance'
 import { ReaderSystemBarController } from './ReaderSystemBarController'
@@ -1462,12 +1462,24 @@ export struct ReaderSurface {
       // The canvas and Reader body have distinct transition owners. A host can
       // fade this backdrop while a root proxy owns the moving image, without
       // exposing the destination beneath an abruptly removed Reader surface.
-      Column() {}
-        .width('100%')
-        .height('100%')
-        .backgroundColor(this.canvasBackground)
-        .opacity(this.canvasBackdropOpacity)
-        .hitTestBehavior(HitTestMode.None)
+      if (usesFullscreenPaperTexture(this.imageEffects)) {
+        // Only the static colors belong in this offscreen pass. Keep the native
+        // resource binding outside the dark content theme and HDR pages out of it.
+        Stack() {
+          Column() {}.width('100%').height('100%').backgroundColor(this.canvasBackground)
+          Column() {}.width('100%').height('100%').backgroundColor(this.imageEffects.paperToneColor)
+            .blendMode(BlendMode.MODULATE).hitTestBehavior(HitTestMode.None)
+        }.width('100%').height('100%')
+          .opacity(this.canvasBackdropOpacity)
+          .grayscale(this.imageEffects.grayscale ? 1 : 0)
+          .blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN)
+          .hitTestBehavior(HitTestMode.None)
+      } else {
+        Column() {}.width('100%').height('100%')
+          .backgroundColor(this.canvasBackground)
+          .opacity(this.canvasBackdropOpacity)
+          .hitTestBehavior(HitTestMode.None)
+      }
       Stack({ alignContent: Alignment.Bottom }) {
       // Preview pixels remain beneath request-owned feedback until the original is readable.
       // A host supplies preview data but cannot render an independent loading layer.
@@ -1475,7 +1487,7 @@ export struct ReaderSurface {
       if (this.entryTransition !== null && this.entryPreview !== null) {
         ReaderEntryPreview({ entry: this.entryTransition, source: this.entryPreview })
       }
-      // This content owns a black canvas even when its host (or the separate Lab) is light.
+      // Keep the content theme independent of the host canvas.
       WithTheme({ colorMode: ThemeColorMode.DARK }) {
         Stack() {
         if (this.state.policy.layout === 'continuous') {
@@ -1589,6 +1601,15 @@ export struct ReaderSurface {
               this.session.reportVisible(selection, slot, request, fragment)
             },
           })
+        }
+        // Snapshot the same fixed fibers the reader sees, above inverted pages
+        // and below the error, status, preview and chrome siblings.
+        if (usesFullscreenPaperTexture(this.imageEffects) && this.imageEffects.paperTexture !== undefined) {
+          Column() {}.width('100%').height('100%')
+            .backgroundImage(this.imageEffects.paperTexture, ImageRepeat.XY)
+            .backgroundImageSize({ width: READER_PAPER_TEXTURE_TILE_SIZE, height: READER_PAPER_TEXTURE_TILE_SIZE })
+            .opacity(this.imageEffects.paperTextureOpacity)
+            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         }
         }.width('100%').height('100%').opacity(this.contentOpacity).id('rkit-image-focus-source')
       }

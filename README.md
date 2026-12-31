@@ -76,10 +76,29 @@ logical page retains the blend when its processed image replaces the original.
 The native original owns loading, geometry, media actions and fallback throughout. See the
 [shared HDR image](reader-ui/src/main/ets/ReaderHdrImage.ets).
 
-In `ReaderImageEffects`, an optional paper texture repeats over decoded page
-pixels and uses the page's existing crop, rotation and zoom. The host owns its
-texture assets, strength and settings. This layer has no input handling and
-keeps image requests, storage, processing and export independent.
+Hosts own paper presets, black-on-transparent fiber assets and strength. Set
+`ReaderImageEffects.paperTexture` and `paperTextureOpacity`, then call
+`applyReaderPaperTone(effects, tone, strength)` with the preset RGB and normalized
+strength. It sets the opaque `paperToneColor` and the SDR/HDR `paperColorFilter`
+together, clearing both for a missing or invalid tone or nonpositive strength.
+`resolvePaperToneChannels(tone, strength)` clamps RGB to 0–255 and strength to
+0–1, then rounds each interpolated channel once. Use these same bytes for any
+manual pairing so a white page edge matches a white canvas.
+
+`usesFullscreenPaperTexture(effects)` selects the default full-screen path in
+`ReaderSurface` when a texture, positive opacity and `paperToneColor` are all
+present. Only the static canvas uses offscreen MODULATE for paper. Its host
+color resource stays theme-aware and black stays black. Page inversion precedes
+paper tone, then grayscale applies to both page and canvas. Tint and dimming
+remain page-local. One fixed fiber layer repeats every
+`READER_PAPER_TEXTURE_TILE_SIZE` (192 vp) across pages and gaps, including the
+long-press snapshot, below catalog errors, host status, tap zones and chrome.
+It takes no input and never changes image requests, storage, processing or export.
+
+Hosts omitting `paperToneColor` retain per-image fibers with their original
+crop, rotation, zoom and inversion behavior. A missing texture or nonpositive
+opacity disables paper rendering. Standalone viewport consumers should omit
+`paperToneColor` unless their own surface supplies the shared backdrop and fibers.
 
 Before a product edit, recover the existing user behavior independently of the
 patch, then trace the changed owner, callers, writers, async callbacks, parent
@@ -286,7 +305,10 @@ The following are existing preservation requirements, not new feature work:
 - Close/background/unit replacement retire stale demand and callbacks. Return
   restores the source window and measures the current target; entry-time
   geometry cannot stand in for the current target after layout changes.
-- Display effects are optional drawable-only presentation. Tint blending, grayscale, inversion and dimming never mutate prepared files or loading/chrome/status siblings. Host preferences and window brightness remain host-owned; the all-disabled default preserves the other consumers.
+- Display effects are optional presentation. Only full-screen paper extends
+  across the canvas as described above. Tint blending, grayscale, inversion and
+  dimming never mutate prepared files or loading/chrome/status siblings. Host
+  preferences and window brightness remain host-owned. All effects default to off.
 - A consumer-specific capability remains optional. A host without chapter,
   processed-image or media support does not gain placeholder product actions.
   Reuse existing leaves/adapters; do not copy a complete app into the Kit.

@@ -1,3 +1,5 @@
+export const READER_PAPER_TEXTURE_TILE_SIZE: number = 192
+
 /** Optional display-only effects. No cache, asset, gesture or policy ownership. */
 export class ReaderImageEffects {
   hdrBrightness: boolean = false
@@ -8,8 +10,42 @@ export class ReaderImageEffects {
   blendMode: BlendMode = BlendMode.SRC_OVER
   dimOpacity: number = 0
   paperTexture: ResourceStr | undefined = undefined
+  paperToneColor: ResourceColor | undefined = undefined
   paperColorFilter: ColorFilter | undefined = undefined
   paperTextureOpacity: number = 0
+}
+
+/** Quantize once so white image pixels and the modulated white canvas share the same bytes. */
+export function resolvePaperToneChannels(tone: number[], strength: number): number[] {
+  const amount = strength > 0 ? Math.min(1, strength) : 0
+  const channels: number[] = []
+  for (let i = 0; i < 3; i++) {
+    const channel = tone[i] < 255 ? Math.max(0, tone[i]) : 255
+    channels.push(Math.round(255 * (1 - amount * (1 - channel / 255))))
+  }
+  return channels
+}
+
+export function applyReaderPaperTone(effects: ReaderImageEffects, tone: number[] | undefined, strength: number): void {
+  if (tone === undefined || tone.length < 3 || !(strength > 0) ||
+    !Number.isFinite(tone[0]) || !Number.isFinite(tone[1]) || !Number.isFinite(tone[2])) {
+    effects.paperToneColor = undefined
+    effects.paperColorFilter = undefined
+    return
+  }
+  const rgb = resolvePaperToneChannels(tone, strength)
+  effects.paperToneColor = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`
+  effects.paperColorFilter = new ColorFilter([
+    rgb[0] / 255, 0, 0, 0, 0,
+    0, rgb[1] / 255, 0, 0, 0,
+    0, 0, rgb[2] / 255, 0, 0,
+    0, 0, 0, 1, 0,
+  ])
+}
+
+/** Hosts supplying only a filter retain the original image-local fibers. */
+export function usesFullscreenPaperTexture(effects: ReaderImageEffects): boolean {
+  return effects.paperTexture !== undefined && effects.paperTextureOpacity > 0 && effects.paperToneColor !== undefined
 }
 
 /** A per-image modifier keeps paper tone scoped to the decoded source. */

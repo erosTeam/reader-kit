@@ -1,5 +1,6 @@
 import { image } from '@kit.ImageKit'
-import { ReaderImageEffects, ReaderImageEffectOverlays, ReaderImageColorModifier } from './ReaderImageEffects'
+import { ReaderImageEffects, ReaderImageEffectOverlays, ReaderImageColorModifier,
+  READER_PAPER_TEXTURE_TILE_SIZE, usesFullscreenPaperTexture } from './ReaderImageEffects'
 import { ReaderHdrImage } from './ReaderHdrImage'
 import { ReaderSharedImageRequest, decodeReaderSharedImage, releaseReaderSharedPixels } from './ReaderSharedImageDecode'
 import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderDisplayPolicy, ReaderAssetNotice,
@@ -10,15 +11,13 @@ import { ReaderAssetNoticePanel } from './ReaderAssetNoticePanel'
 import { ReaderImagePressFeedback, READER_DOUBLE_TAP_ZOOM_DURATION_MS, READER_IMAGE_LONG_PRESS_MS, ReaderTapSequence } from './ReaderTapSequence'
 import { ReaderTapArbiter, ReaderTapPoint } from './ReaderTapArbiter'
 import { ReaderEntryRect, ReaderEntryTarget, ReaderEntryTransition } from './ReaderEntryTransition'
-import { FrameCallback } from '@kit.ArkUI'
+import { ColorMetrics, FrameCallback } from '@kit.ArkUI'
 import { ReaderContinuousEntryPosition } from './ReaderContinuousEntryPosition'
 import { ReaderZoomResetCommand } from './ReaderZoomResetCommand'
 import { normalizedReaderPageGap } from './ReaderPageGap'
 import { readerElementKey } from './ReaderElementKey'
 import { ReaderLoadingStage } from './ReaderLoadingStage'
 import { ReaderImagePlaceholder, ReaderImagePresentation } from './ReaderImagePlaceholder'
-
-const PAPER_TEXTURE_TILE_SIZE: number = 192
 
 interface ReaderPaperTextureSize {
   width: number
@@ -2019,7 +2018,7 @@ export struct ReaderPagedImage {
   }
 
   @Computed
-  private get drawsPaperTexture(): boolean {
+  private get paperReady(): boolean {
     return this.imageEffects.paperTexture !== undefined && this.imageEffects.paperTextureOpacity > 0 &&
       this.frame.asset.kind === 'original' && this.frame.asset.phase === 'displayed' &&
       (this.decodedDrawableIdentity === this.drawableIdentity() ||
@@ -2030,8 +2029,32 @@ export struct ReaderPagedImage {
   }
 
   @Computed
+  private get invertsBeforePaperTone(): boolean {
+    return this.imageEffects.inverted && this.paperReady && usesFullscreenPaperTexture(this.imageEffects)
+  }
+
+  @Computed
+  private get drawablePaperFilter(): ColorFilter | undefined {
+    if (!this.paperReady) return undefined
+    const tone = this.imageEffects.paperToneColor
+    if (!this.invertsBeforePaperTone || tone === undefined) return this.imageEffects.paperColorFilter
+    // Inverting a warm, filtered white would leave blue ink. Fold inversion
+    // into both native images as k * (1 - x), then grayscale as on the canvas.
+    const color = ColorMetrics.resourceColor(tone)
+    const r = color.red / 255
+    const g = color.green / 255
+    const b = color.blue / 255
+    return new ColorFilter([
+      -r, 0, 0, 0, r,
+      0, -g, 0, 0, g,
+      0, 0, -b, 0, b,
+      0, 0, 0, 1, 0,
+    ])
+  }
+
+  @Computed
   private get drawableModifier(): ReaderImageDecodeModifier {
-    return this.decodeModifier.withColorFilter(this.drawsPaperTexture ? this.imageEffects.paperColorFilter : undefined)
+    return this.decodeModifier.withColorFilter(this.drawablePaperFilter)
   }
 
   build() {
@@ -2097,7 +2120,7 @@ export struct ReaderPagedImage {
                   continuousPreviewScale: this.decodeModifier.continuousPreviewScale,
                   imageFit: this.frame.part.fragment !== 'whole' || this.frame.crop.applied() ? ImageFit.Fill : ImageFit.Contain,
                   imageInterpolation: this.imageInterpolation,
-                  paperColorFilter: this.drawsPaperTexture ? this.imageEffects.paperColorFilter : undefined,
+                  paperColorFilter: this.drawablePaperFilter,
                   onReady: (identity: string): void => {
                     if (identity === this.hdrContentKey()) this.hdrReadyPageKey = identity
                   },
@@ -2114,9 +2137,9 @@ export struct ReaderPagedImage {
                   .position(this.bitmapPosition)
                   .hitTestBehavior(HitTestMode.None)
               }
-              // The native image filter tints the white of the page while retaining
-              // black ink. The black alpha mask adds fibers without lifting blacks.
-              if (this.drawsPaperTexture && this.imageEffects.paperTexture !== undefined) {
+              // Only legacy hosts need fibers that move and rotate with the page.
+              if (this.paperReady && !usesFullscreenPaperTexture(this.imageEffects) &&
+                this.imageEffects.paperTexture !== undefined) {
                 Column() {}
                   .width(this.fillsOriginalBounds ? '100%' : this.paperTextureSize.width)
                   .height(this.fillsOriginalBounds ? '100%' : this.paperTextureSize.height)
@@ -2125,7 +2148,7 @@ export struct ReaderPagedImage {
                     y: this.fillsOriginalBounds ? 0 : (this.renderHeight() - this.paperTextureSize.height) / 2,
                   })
                   .backgroundImage(this.imageEffects.paperTexture, ImageRepeat.XY)
-                  .backgroundImageSize({ width: PAPER_TEXTURE_TILE_SIZE, height: PAPER_TEXTURE_TILE_SIZE })
+                  .backgroundImageSize({ width: READER_PAPER_TEXTURE_TILE_SIZE, height: READER_PAPER_TEXTURE_TILE_SIZE })
                   .opacity(this.imageEffects.paperTextureOpacity)
                   .hitTestBehavior(HitTestMode.None)
               }
@@ -2173,7 +2196,7 @@ export struct ReaderPagedImage {
       .onAreaChange(this.entryTransition?.pending() === true
         ? (): void => this.publishEntryTarget() : undefined)
       .grayscale(this.imageEffects.grayscale ? 1 : 0)
-      .invert(this.imageEffects.inverted ? 1 : 0)
+      .invert(this.imageEffects.inverted && !this.invertsBeforePaperTone ? 1 : 0)
       ReaderImageEffectOverlays({ effects: this.imageEffects })
     }.width('100%').height('100%')
       .blendMode(BlendMode.SRC_OVER, this.imageEffects.tint ? BlendApplyType.OFFSCREEN : BlendApplyType.FAST)
