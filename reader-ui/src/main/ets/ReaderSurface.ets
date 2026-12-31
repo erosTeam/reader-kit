@@ -124,6 +124,7 @@ export struct ReaderSurface {
   @Param zoomStart: number = 1
   /** Disabled double tap routes a single immediately; hosts own the persisted choice. */
   @Param doubleTapEnabled: boolean = true
+  @Param imageLongPressEnabled: boolean = true
   @Param doubleTapIntervalMs: number = 300
   /** Host-owned visual spacing between continuous pages and separated spread slots. */
   @Param pageGap: number = 0
@@ -633,8 +634,27 @@ export struct ReaderSurface {
     return target === undefined ? state : this.session.imageMenuSnapshot(target)
   }
 
+  // The More submenu and HD control have independent entry points.
+  private imageLongPressActive(): boolean {
+    return this.chromeAppearance.compactMoreActions === true && this.imageLongPressEnabled
+  }
+
+  private activeImagePressFeedback(): ReaderImagePressFeedback | null {
+    return this.imageLongPressActive() && this.chromeAppearance.resolveImageContextMenuOptions !== undefined &&
+      deviceInfo.sdkApiVersion >= 23 ? this.imagePressFeedback : null
+  }
+
+  @Monitor('imageLongPressEnabled')
+  onImageLongPressEnabledChanged(): void {
+    if (this.imageLongPressEnabled) return
+    // Invalidate captures, queued frames and even an already presented native popup.
+    this.imageMenuRequest = null
+    this.releaseImageFocus()
+  }
+
   private openImageMenu(windowX: number, windowY: number, target?: ReaderImageMenuTarget,
     pressedFrame?: ReaderPagedFrame, scale: number = 1): boolean {
+    if (!this.imageLongPressActive()) return false
     if (!this.active || this.closing || this.chromeCloseRequested || this.menuBlocksInput() || this.tapZonePreviewVisible ||
       this.informationBusy || this.shareBusy || this.saveBusy || this.previewIndex >= 0 ||
       this.state.originalPreparing || this.state.phase !== 'ready' ||
@@ -771,7 +791,7 @@ export struct ReaderSurface {
   }
 
   private releaseImageFocus(): void {
-    this.imagePressFeedback.release(this.active && !this.closing && !this.chromeDisposed)
+    this.imagePressFeedback.release(this.imageLongPressEnabled && this.active && !this.closing && !this.chromeDisposed)
     this.imageFocusReturnTouch = false
     const preparing = this.imageMenuPreparing
     this.imageMenuPreparing = false
@@ -1460,10 +1480,10 @@ export struct ReaderSurface {
         Stack() {
         if (this.state.policy.layout === 'continuous') {
           ReaderContinuousSurface({
-            imagePressFeedback: this.chromeAppearance.resolveImageContextMenuOptions !== undefined && deviceInfo.sdkApiVersion >= 23
-              ? this.imagePressFeedback : null,
+            imagePressFeedback: this.activeImagePressFeedback(),
             loadingInk: this.loadingInk ?? this.canvasForeground,
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+            ignoreHeldTap: this.chromeAppearance.compactMoreActions === true && !this.imageLongPressEnabled,
             doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
             pageGap: this.pageGap, pageTurnAnimation: this.pageTurnAnimation, input: this.continuousInput,
             webtoonWidthRatio: this.webtoonWidthRatio, webtoonTurnDistanceRatio: this.webtoonTurnDistanceRatio,
@@ -1487,7 +1507,7 @@ export struct ReaderSurface {
             onContinuationRetry: (key: string, topology: number, navigation: number): void => {
               this.session.retryContinuousContinuation(key, topology, navigation)
             },
-            onImageLongPress: !this.chromeAppearance.compactMoreActions ? undefined :
+            onImageLongPress: !this.imageLongPressActive() ? undefined :
               (x: number, y: number, target: ReaderImageMenuTarget, scale?: number): boolean =>
                 this.openImageMenu(x, y, target, undefined, scale),
             onTap: (x: number, y: number): ReaderTapAction => {
@@ -1518,12 +1538,12 @@ export struct ReaderSurface {
           })
         } else {
           ReaderPagerSurface({
-            imagePressFeedback: this.chromeAppearance.resolveImageContextMenuOptions !== undefined && deviceInfo.sdkApiVersion >= 23
-              ? this.imagePressFeedback : null,
+            imagePressFeedback: this.activeImagePressFeedback(),
             fitPagedImageDecode: this.fitPagedImageDecode,
             imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,
             loadingInk: this.loadingInk ?? this.canvasForeground,
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+            ignoreHeldTap: this.chromeAppearance.compactMoreActions === true && !this.imageLongPressEnabled,
             doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
             pageGap: this.pageGap,
             snapshot: this.state, active: this.active,
@@ -1540,7 +1560,7 @@ export struct ReaderSurface {
             onBoundary: (direction: 'previous' | 'next', topology: number, navigation: number): void => {
               this.requestBoundaryChapter(direction, topology, navigation)
             },
-            onImageLongPress: !this.chromeAppearance.compactMoreActions ? undefined :
+            onImageLongPress: !this.imageLongPressActive() ? undefined :
               (x: number, y: number, frame?: ReaderPagedFrame, scale?: number): boolean =>
                 this.openImageMenu(x, y, undefined, frame, scale),
             onTap: (x: number, y: number): void => { this.pageTap(x, y) },

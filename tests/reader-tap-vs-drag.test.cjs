@@ -8,11 +8,12 @@ const ts = require(process.env.READER_KIT_TYPESCRIPT ||
 
 const source = fs.readFileSync(path.join(__dirname,
   '../reader-ui/src/main/ets/ReaderTapSequence.ets'), 'utf8')
+let now = 1000
 const exportsValue = {}
 const TouchType = { Down: 'Down', Move: 'Move', Up: 'Up', Cancel: 'Cancel' }
 vm.runInNewContext(ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-}).outputText, { exports: exportsValue, TouchType })
+}).outputText, { exports: exportsValue, TouchType, Date: { now: () => now } })
 const { ReaderTapSequence, READER_TAP_MOVE_TOLERANCE } = exportsValue
 
 function walkTap(sequence, x, y, touchType) {
@@ -61,4 +62,15 @@ test('a multi-touch down or a cancelled gesture is not a tap', () => {
   walkTap(cancelled, 300, 800, TouchType.Down)
   walkTap(cancelled, 300, 800, TouchType.Cancel)
   assert.equal(cancelled.allowed(), false)
+})
+
+test('opting out discards the held tap on release without suppressing the next short tap', () => {
+  const sequence = new ReaderTapSequence()
+  const down = { type: TouchType.Down, touches: [{ x: 10, y: 20 }] }
+  for (const [disabled, ms, allowed] of [[true, 420, false], [true, 90, true], [false, 600, true]]) {
+    sequence.touch(down, disabled)
+    now += ms
+    sequence.touch({ type: TouchType.Up, touches: [] }, disabled)
+    assert.equal(sequence.allowed(), allowed)
+  }
 })

@@ -296,6 +296,11 @@ The following are existing preservation requirements, not new feature work:
   notifying the media action. Dismissal alone does not share; inactive/disposed
   chrome or a changed chapter, topology or navigation cancels the pending action.
   Hosts using the separate share button keep their existing direct action.
+- `ReaderSurface.imageLongPressEnabled` defaults to true. Disabling it in
+  compact mode cancels image holds, feedback, pending captures and the popup.
+  The outer gesture owners keep taps, scrolling and zoom. Native Image drag
+  previews are also disabled. More → Image actions
+  and the HD control remain independently available.
 - Each native More or long-press popup owns its callbacks until that presentation
   closes. A long press keeps the exact displayed image for its whole lifetime.
   When the image becomes invalid or the popup closes, queued clicks are discarded

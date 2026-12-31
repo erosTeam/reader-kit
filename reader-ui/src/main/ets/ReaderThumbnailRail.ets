@@ -127,6 +127,7 @@ export struct ReaderThumbnailRail {
         })
       }, (cell: ThumbnailCell): string => `${cell.index}`)
     }.listDirection(Axis.Horizontal)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .direction(this.renderedSnapshot.policy.direction === 'rtl' ? Direction.Rtl : Direction.Ltr)
       .cachedCount(3).scrollBar(BarState.Off).width('100%').height(140)
       .onScrollIndex((start: number, end: number): void => { this.range(start, end) })

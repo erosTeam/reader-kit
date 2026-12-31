@@ -176,6 +176,7 @@ export struct ReaderPagedViewport {
   @Param imageScaleType: number = 1
   @Param zoomStart: number = 1
   @Param doubleTapEnabled: boolean = true
+  @Param ignoreHeldTap: boolean = false
   @Param doubleTapIntervalMs: number = 300
   @Require @Param snapshot: ReaderPagedSnapshot
   @Require @Param active: boolean
@@ -700,6 +701,7 @@ export struct ReaderPagedViewport {
             // consumes only its own asset, even while the other side is decoding.
             ReaderPagedCell({
               imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
+              ignoreHeldTap: this.ignoreHeldTap,
               imagePressFeedback: this.active && this.selected && this.snapshot.phase === 'ready'
                 ? this.imagePressFeedback : null,
               hdrMayStart: this.active,
@@ -763,7 +765,7 @@ export struct ReaderPagedViewport {
       if (this.viewportOnScreen !== onScreen) this.viewportOnScreen = onScreen
     })
     .onTouch((event: TouchEvent): void => {
-      this.tapSequence.touch(event)
+      this.tapSequence.touch(event, this.ignoreHeldTap)
       if (event.type === TouchType.Down && this.tapSequence.allowed()) {
         const point = event.touches[0]
         if (point !== undefined) this.tapArbiter.down(point.x, point.y)
@@ -814,6 +816,7 @@ export struct ReaderPagedViewport {
 
 @ComponentV2
 struct ReaderPagedCell {
+  @Param ignoreHeldTap: boolean = false
   @Param hdrMayStart: boolean = false
   @Param loadingInk: ResourceColor = Color.White
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
@@ -988,6 +991,7 @@ struct ReaderPagedCell {
         // the conditional second site below alone owns the new request.
         ReaderPagedImage({
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+          ignoreHeldTap: this.ignoreHeldTap,
           imagePressFeedback: this.imagePressFeedback,
           pagedDecode: this.pagedDecode, fitDecodeToContent: this.policy.layout === 'single',
           hdrWaitForSelection: true, hdrMayStart: this.hdrMayStart,
@@ -1032,6 +1036,7 @@ struct ReaderPagedCell {
         if (this.retainedFrameValue !== null) {
           ReaderPagedImage({
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+            ignoreHeldTap: this.ignoreHeldTap,
             imagePressFeedback: this.imagePressFeedback,
             pagedDecode: this.pagedDecode, fitDecodeToContent: this.policy.layout === 'single',
             hdrWaitForSelection: true,
@@ -1191,6 +1196,7 @@ struct ReaderOriginalBounds {
 
 @ComponentV2
 export struct ReaderPagedImage {
+  @Param ignoreHeldTap: boolean = false
   // The paged cell retains its candidate's exact decode receipt after the
   // handoff. A stable Image reusing the same enhanced URI need not complete
   // again. This receipt authorizes paper only, never presentation or progress.
@@ -2029,6 +2035,8 @@ export struct ReaderPagedImage {
   }
 
   build() {
+    // Native Image is draggable by default. Disable only its drag preview when
+    // holds are off. Blocking the Stack also blocks the ancestor tap and zoom.
     // Apply grayscale and inversion to the existing measured content. An
     // outer blend group still isolates tint/dim from loading, chrome and siblings.
     Stack() {
@@ -2037,6 +2045,7 @@ export struct ReaderPagedImage {
           this.frame.asset.page?.thumbnail.kind === 'sprite') {
           Stack({ alignContent: Alignment.TopStart }) {
             Image(this.frame.asset.uri)
+              .draggable(!this.ignoreHeldTap)
               // Parsed extents describe the occupied cells, not necessarily the entire canvas.
               // Keep one pixel scale on both axes, including any decoded sheet padding.
               .width((this.sheetWidth || this.frame.asset.page.thumbnail.spriteWidth) * this.spriteScale())
@@ -2061,6 +2070,7 @@ export struct ReaderPagedImage {
           ReaderOriginalBounds({ ratio: this.nativeRatio, column: this.column }) {
             Stack({ alignContent: Alignment.TopStart }) {
               Image(this.originalImageSource())
+                .draggable(!this.ignoreHeldTap)
                 .opacity(((this.quarantineOriginal || this.guardUndecodedOriginal) &&
                   this.stableDrawableIdentity !== this.originalGeometryIdentity()) ||
                   (this.hdrVisible && this.hdrOpaquePageKey === this.hdrContentKey()) ? 0 : 1)
@@ -2129,6 +2139,7 @@ export struct ReaderPagedImage {
         } else if (this.frame.asset.uri.length > 0 &&
           (this.frame.asset.kind !== 'original' || this.originalMountReady())) {
           Image(this.frame.asset.uri)
+            .draggable(!this.ignoreHeldTap)
             .opacity((this.quarantineOriginal || this.guardUndecodedOriginal) &&
               this.frame.asset.kind === 'original' &&
               this.stableDrawableIdentity !== this.originalGeometryIdentity() ? 0 : 1)

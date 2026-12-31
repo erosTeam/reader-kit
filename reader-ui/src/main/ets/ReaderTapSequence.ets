@@ -53,9 +53,11 @@ export class ReaderTapSequence {
   private moved: boolean = false
   private startX: number = 0
   private startY: number = 0
+  private downTimeMs: number = 0
 
-  touch(event: TouchEvent): void {
+  touch(event: TouchEvent, ignoreHeldTap: boolean = false): void {
     if (event.type === TouchType.Down) {
+      this.downTimeMs = Date.now()
       this.suppressed = event.touches.length !== 1
       this.moved = false
       const point = event.touches[0]
@@ -74,6 +76,10 @@ export class ReaderTapSequence {
       if (dx * dx + dy * dy > READER_TAP_MOVE_TOLERANCE * READER_TAP_MOVE_TOLERANCE) this.moved = true
       return
     }
+    // Rejecting LongPressGesture alone leaves the parallel TapGesture eligible
+    // on release. Only opt-out hosts discard that tail, including a second tap.
+    if (ignoreHeldTap && event.type === TouchType.Up &&
+      Date.now() - this.downTimeMs >= READER_IMAGE_LONG_PRESS_MS) this.suppress()
     if (event.type === TouchType.Cancel) this.moved = true
   }
 

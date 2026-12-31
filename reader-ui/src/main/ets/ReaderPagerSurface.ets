@@ -193,6 +193,7 @@ export struct ReaderPagerSurface {
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
+  @Param ignoreHeldTap: boolean = false
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
   @Param fitPagedImageDecode: boolean = false
@@ -229,6 +230,7 @@ export struct ReaderPagerSurface {
         ReaderNativePager({
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
           imagePressFeedback: this.imagePressFeedback,
+          ignoreHeldTap: this.ignoreHeldTap,
           doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
           pageGap: this.pageGap, fitPagedImageDecode: this.fitPagedImageDecode,
           imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,
@@ -298,6 +300,7 @@ struct ReaderNativePager {
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
+  @Param ignoreHeldTap: boolean = false
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
   @Param fitPagedImageDecode: boolean = false
@@ -657,6 +660,7 @@ struct ReaderNativePager {
         ReaderPagedViewport({
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
           imagePressFeedback: this.imagePressFeedback,
+          ignoreHeldTap: this.ignoreHeldTap,
           doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
           pageGap: this.pageGap, fitPagedImageDecode: this.fitPagedImageDecode,
           imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,

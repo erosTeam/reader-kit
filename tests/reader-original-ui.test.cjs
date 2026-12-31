@@ -168,6 +168,17 @@ test('native callbacks keep the pressed row across dismissal, failure and reopen
     assert.deepEqual(calls.splice(0), [['visible', true]])
     return chrome.imageOptions.onDisappear
   }
+  const lateClose = open()
+  chrome.imageMenuRequest = null
+  chrome.onImageMenuRequested()
+  assert.equal(chrome.imageMenuShown, false)
+  assert.deepEqual(calls.splice(0), [['visible', false]])
+  chrome.openMenu(false)
+  chrome.onImageMenuRequested()
+  lateClose()
+  assert.equal(chrome.moreShown, true)
+  chrome.moreOptions.onDisappear()
+  calls.length = 0
   const clicks = () => Chrome.captureClicks(() => {
     const menu = chrome.actionMenu
     chrome.MoreHostActions(actions, menu)
@@ -322,18 +333,19 @@ test('backgrounding during focus preparation releases input and stale callbacks 
   const ReaderEntryRect = class {
     constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }) }
   }
-  const FocusSurface = methods('ReaderSurface', ['openImageMenu', 'imagePressOnChrome', 'pressedImageContentId', 'captureImageFocus', 'imageFocusCurrent',
+  const FocusSurface = methods('ReaderSurface', ['imageLongPressActive', 'activeImagePressFeedback',
+    'onImageLongPressEnabledChanged', 'openImageMenu', 'imagePressOnChrome', 'pressedImageContentId', 'captureImageFocus', 'imageFocusCurrent',
     'revealImageFocus', 'releaseImageFocus', 'menuBlocksInput', 'updateMenuVisibility', 'onActiveChanged'],
   { ReaderEntryRect, ReaderImageMenuRequest: Chrome.ImageMenuRequest, FrameCallback: class {},
     deviceInfo: { sdkApiVersion: 23 }, Curve: { FastOutSlowIn: 1 } })
   const noop = () => {}
-  for (const stopAfter of ['capture', 'frame', 'published']) {
+  for (const stopAfter of ['capture', 'frame', 'published', 'disable-capture', 'disable-frame', 'disable-published']) {
     const snaps = [], frames = [], animations = []
     const state = session.snapshot()
     const surface = Object.assign(new FocusSurface(), {
       active: true, imageFocusEpoch: 0, imageFocusAmount: 0, imageFocus: null, previewIndex: -1,
       imagePressFeedback: new ReaderImagePressFeedback(),
-      state, chromeAppearance: { resolveImageContextMenuOptions: options => options },
+      state, imageLongPressEnabled: true, chromeAppearance: { compactMoreActions: true, resolveImageContextMenuOptions: options => options },
       session: { snapshot: () => state, informationSupported: () => true, setViewportActive: noop },
       getUIContext: () => ({
         px2vp: value => value,
@@ -353,14 +365,23 @@ test('backgrounding during focus preparation releases input and stale callbacks 
     let released = 0
     const pixels = { release: async () => { released++ } }
     assert.equal(surface.openImageMenu(200, 320, undefined, frame), true)
-    if (stopAfter !== 'capture') { snaps.shift()(pixels); await tick() }
-    if (stopAfter === 'published') frames.shift()()
+    if (!stopAfter.endsWith('capture')) { snaps.shift()(pixels); await tick() }
+    if (stopAfter.endsWith('published')) frames.shift()()
     assert.equal(surface.menuBlocksInput(), true)
-    surface.active = false
-    surface.onActiveChanged()
+    if (stopAfter.startsWith('disable-')) {
+      assert.equal(surface.activeImagePressFeedback(), surface.imagePressFeedback)
+      surface.imageLongPressEnabled = false
+      surface.onImageLongPressEnabledChanged()
+      assert.equal(surface.activeImagePressFeedback(), null)
+      assert.equal(surface.openImageMenu(200, 320, undefined, frame), false)
+    } else {
+      surface.active = false
+      surface.onActiveChanged()
+    }
     if (snaps.length) { snaps.shift()(pixels); await tick() }
     if (frames.length) frames.shift()()
     if (animations.length) animations.shift()()
+    surface.imageLongPressEnabled = true
     surface.active = true
     surface.onActiveChanged()
     assert.equal(surface.menuBlocksInput(), false, stopAfter)
@@ -470,4 +491,20 @@ test('already-settled failure cannot toast after navigation or a changed foregro
     await f.surface.selectOriginal([state.frames[0]], state.unit.key, state.navigationRevision, true)
     assert.equal(f.toasts.length, 0, change); f.session.close()
   }
+})
+
+test('compact More offers the image submenu independently of long press', () => {
+  const items = []
+  const More = methods('ReaderChrome', ['MoreMenuItems'], { MenuItem: item => items.push(item) })
+  const shown = []
+  const menu = {}
+  const chrome = Object.assign(new More(), {
+    appearance: { compactMoreActions: true }, informationAvailable: true, hostActions: [],
+    hasChapterJump: () => false, ReloadSourceAction() {}, ReaderUtilityActions() {}, MoreHostActions() {},
+    ImageActionSubmenu: owner => shown.push(owner)
+  })
+  chrome.MoreMenuItems(menu)
+  assert.equal(items[0].content, 'app.string.rkit_image_actions')
+  items[0].builder()
+  assert.deepEqual(shown, [menu])
 })

@@ -608,3 +608,11 @@ test('stationary zoom releases enhancement work but keeps automatic paging locke
   assert.deepEqual(events, [true, false, true, false])
   assert.equal(pagingBusy, true)
 })
+
+test('image holds default to enabled only for compact menus', () => {
+  const surface = new ReaderSurface()
+  surface.chromeAppearance = { compactMoreActions: true }
+  assert.equal(surface.imageLongPressActive(), true)
+  surface.chromeAppearance = { compactMoreActions: false }
+  assert.equal(surface.imageLongPressActive(), false)
+})

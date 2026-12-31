@@ -256,7 +256,15 @@ export struct ReaderChrome {
   @Monitor('imageMenuRequest')
   onImageMenuRequested(): void {
     const request = this.imageMenuRequest
-    if (request === null) return
+    if (request === null) {
+      const menu = this.actionMenu
+      if (menu !== null && menu.request !== null) {
+        // A cancelled binding may never appear. Ignore its late native callbacks.
+        menu.sharePending = false
+        this.finishMoreMenu(menu)
+      }
+      return
+    }
     if (this.active && !this.moreShown && !this.imageMenuShown &&
       (request.target === undefined || this.resolveImageMenuTarget(request.target) !== null)) this.openMenu(true)
     else this.onImageMenuRejected(request)

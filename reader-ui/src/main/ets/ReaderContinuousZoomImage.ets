@@ -15,6 +15,7 @@ export struct ReaderContinuousZoomImage {
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
+  @Param ignoreHeldTap: boolean = false
   @Param doubleTapIntervalMs: number = 300
   @Param entryTransition: ReaderEntryTransition | null = null
   @Param entryPosition: ReaderContinuousEntryPosition | null = null
@@ -275,6 +276,7 @@ export struct ReaderContinuousZoomImage {
     Stack() {
       ReaderPagedImage({
         imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+        ignoreHeldTap: this.ignoreHeldTap,
         imagePressFeedback: this.active && this.interactionAllowed ? this.imagePressFeedback : null,
         pagedDecode: this.decodeMode(this.presentedFrame()), continuousDecodeWidth: this.imageWidth,
         hdrPreserveSourceResolution: this.imageTransform.zoomed(),
@@ -302,6 +304,7 @@ export struct ReaderContinuousZoomImage {
       if (this.retainedFrameValue !== null) {
         ReaderPagedImage({
           imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
+          ignoreHeldTap: this.ignoreHeldTap,
           imagePressFeedback: this.active && this.interactionAllowed ? this.imagePressFeedback : null,
           pagedDecode: this.decodeMode(this.frame), continuousDecodeWidth: this.imageWidth,
           hdrWaitForSelection: true,
@@ -326,7 +329,7 @@ export struct ReaderContinuousZoomImage {
     .width('100%').height('100%')
     .responseRegion(this.interactionRegion())
     .onTouch((event: TouchEvent): void => {
-      this.tapSequence.touch(event)
+      this.tapSequence.touch(event, this.ignoreHeldTap)
       if (event.type === TouchType.Down && this.tapSequence.allowed()) {
         const point = event.touches[0]
         if (point !== undefined) this.tapArbiter.down(point.x, point.y)

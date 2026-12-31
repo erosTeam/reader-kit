@@ -86,6 +86,7 @@ export struct ReaderContinuousSurface {
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
+  @Param ignoreHeldTap: boolean = false
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
   @Param webtoonWidthRatio: number = 1
@@ -127,6 +128,7 @@ export struct ReaderContinuousSurface {
             ReaderContinuousList({
               imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
               imagePressFeedback: this.imagePressFeedback,
+              ignoreHeldTap: this.ignoreHeldTap,
               doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
               pageGap: this.pageGap, pageTurnAnimation: this.pageTurnAnimation, input: this.input,
               webtoonWidthRatio: this.webtoonWidthRatio, webtoonTurnDistanceRatio: this.webtoonTurnDistanceRatio,
@@ -175,6 +177,7 @@ struct ReaderContinuousList {
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
+  @Param ignoreHeldTap: boolean = false
   @Param doubleTapIntervalMs: number = 300
   @Param pageGap: number = 0
   @Param webtoonWidthRatio: number = 1
@@ -1029,6 +1032,7 @@ struct ReaderContinuousList {
     ReaderContinuousCell({
       imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects, loadingInk: this.loadingInk,
       imagePressFeedback: this.imagePressFeedback,
+      ignoreHeldTap: this.ignoreHeldTap,
       doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
       snapshot: row.cell,
       entryTransition: this.entryTransition,
@@ -1184,6 +1188,7 @@ struct ReaderContinuousCell {
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param doubleTapEnabled: boolean = true
+  @Param ignoreHeldTap: boolean = false
   @Param doubleTapIntervalMs: number = 300
   @Param entryTransition: ReaderEntryTransition | null = null
   @Param entryPosition: ReaderContinuousEntryPosition | null = null
@@ -1324,6 +1329,7 @@ struct ReaderContinuousCell {
           ReaderContinuousZoomImage({
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
             imagePressFeedback: this.imagePressFeedback,
+            ignoreHeldTap: this.ignoreHeldTap,
             doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
             frame: this.snapshot.frames[0], navigation: this.snapshot.navigationRevision,
             entryTransition: this.entryTransition, entryPosition: this.entryPosition,
