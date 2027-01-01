@@ -1,4 +1,5 @@
-import { ReaderImageEffects, ReaderImageEffectsLayer } from './ReaderImageEffects'
+import { ReaderEmptyPaper, ReaderPaperLayer, ReaderPaperStrip } from './ReaderPaperSheet'
+import { ReaderImageEffects, usesFullscreenPaperTexture } from './ReaderImageEffects'
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI'
 import { displaySync } from '@kit.ArkGraphics2D'
 import { ReaderPagedSnapshot, ReaderPagedFrame, ReaderImageMenuTarget, ReaderFragment, ReaderAssetNotice, ReaderInputPort, ReaderMoveIntent, readerPolicyRotatesPage, readerPagedFrameAspectRatio } from '@reader-kit/core'
@@ -28,6 +29,7 @@ type ReaderContinuousRowKind = 'body' | 'previous' | 'next'
 @ObservedV2
 class ReaderContinuousRowPresentation {
   readonly key: string
+  @Trace paper: ReaderPaperStrip | undefined = undefined
   @Trace kind: ReaderContinuousRowKind = 'body'
   @Trace continuationFailed: boolean = false
   @Trace cell: ReaderContinuousCellSnapshot
@@ -122,6 +124,9 @@ export struct ReaderContinuousSurface {
 
   build() {
     Stack() {
+      if (this.snapshot.displayKeys.length === 0 || this.measuredViewportWidth <= 1 || this.measuredViewportHeight <= 1) {
+        ReaderEmptyPaper({ effects: this.imageEffects })
+      }
       if (this.snapshot.displayKeys.length > 0) {
         if (this.measuredViewportWidth > 1 && this.measuredViewportHeight > 1) {
           ForEach([this.snapshot.topologyRevision], (revision: number) => {
@@ -292,6 +297,7 @@ struct ReaderContinuousList {
   private disposed: boolean = false
   private measureTimer: number = 0
   private first: number = 0
+  private paperAnchorKey: string = ''
   private last: number = 0
   @Local private lockedKey: string = ''
   @Local private moving: boolean = false
@@ -358,6 +364,7 @@ struct ReaderContinuousList {
     const rotated = this.rotates(index)
     this.positionX = rotated ? crop.left + fraction * (1 - crop.left - crop.right) : 0.5
     this.positionY = rotated ? 0 : crop.top + fraction * (1 - crop.top - crop.bottom)
+    this.paperAnchorKey = this.source.getData(first)
     this.widthAnchorInset = Math.max(0, start)
     this.continuationAnchorKey = ''
   }
@@ -448,7 +455,7 @@ struct ReaderContinuousList {
     this.source = new ReaderContinuousIndexSource(this.nativeKeys())
     this.leadingCatalogRows = this.snapshot.continuousPredecessorKey.length > 0 ? 1 : 0
     this.lastNavigation = this.snapshot.navigationRevision
-    this.first = this.snapshot.continuousIndex + this.leadingCatalogRows
+    this.rememberFirst(this.snapshot.continuousIndex + this.leadingCatalogRows)
     this.last = this.first
     this.initialNativeIndex = this.first
     this.updateListOptions()
@@ -889,7 +896,7 @@ struct ReaderContinuousList {
       const trailingX = this.rtl() ? 1 : trailing
       const hit = this.horizontal() ? this.scroller.getItemIndex(leadingX, this.viewHeight / 2) :
         this.scroller.getItemIndex(this.viewWidth / 2, 1)
-      if (hit >= 0) this.first = hit
+      if (hit >= 0) this.rememberFirst(hit)
       const endHit = this.horizontal() ? this.scroller.getItemIndex(trailingX, this.viewHeight / 2) :
         this.scroller.getItemIndex(this.viewWidth / 2, trailing)
       if (endHit >= 0) this.last = endHit
@@ -953,9 +960,43 @@ struct ReaderContinuousList {
     this.renderCacheDepth = this.snapshot.nativeCacheDepth
   }
 
-  @Monitor('viewWidth', 'viewHeight', 'appliedWebtoonWidthRatio', 'entryTransition.phase')
+  @Computed
+  private get paperEnabled(): boolean { return usesFullscreenPaperTexture(this.imageEffects) }
+
+  @Monitor('viewWidth', 'viewHeight', 'appliedWebtoonWidthRatio', 'entryTransition.phase', 'pageGap', 'imageEffects')
   updateRowPresentations(): void {
     this.displayedRows.forEach((row: ReaderContinuousRowPresentation): void => this.updateRow(row))
+    if (this.paperEnabled) this.alignPaper()
+  }
+
+  private rememberFirst(index: number): void {
+    this.first = index
+    this.paperAnchorKey = this.source.getData(index) ?? ''
+  }
+
+  // List preserves the visible key across inserts/deletes, while the first
+  // mounted strip can be an offscreen estimate. Keep the locked or visible
+  // strip fixed and join outwards using only current, contiguous List rows.
+  private alignPaper(): void {
+    const strips: ReaderPaperStrip[] = []
+    this.displayedRows.forEach((row: ReaderContinuousRowPresentation): void => {
+      if (row.paper !== undefined && this.source.getData(row.paper.index) === row.key) strips.push(row.paper)
+    })
+    strips.sort((a: ReaderPaperStrip, b: ReaderPaperStrip): number => a.index - b.index)
+    const anchor = this.raisedPaper() ?? this.displayedRows.get(this.paperAnchorKey)?.paper
+    const pivot = anchor === undefined ? -1 : strips.indexOf(anchor)
+    const start = pivot >= 0 ? pivot : Math.max(0, strips.findIndex((strip: ReaderPaperStrip): boolean =>
+      strip.index >= this.first))
+    for (let i = start - 1; i >= 0; i--) {
+      if (strips[i].index + 1 === strips[i + 1].index) strips[i].join(strips[i + 1])
+    }
+    for (let i = start + 1; i < strips.length; i++) {
+      if (strips[i].index === strips[i - 1].index + 1) strips[i].join(strips[i - 1])
+    }
+  }
+
+  private raisedPaper(): ReaderPaperStrip | undefined {
+    return this.lockedKey.length > 0 ? this.displayedRows.get(this.lockedKey)?.paper : undefined
   }
 
   private rowPresentation(key: string): ReaderContinuousRowPresentation {
@@ -970,6 +1011,14 @@ struct ReaderContinuousList {
   private attachRow(row: ReaderContinuousRowPresentation): void {
     this.displayedRows.set(row.key, row)
     this.updateRow(row)
+    if (row.paper === undefined) return
+    const index = row.paper.index
+    const previous = index > 0 ? this.displayedRows.get(this.source.getData(index - 1))?.paper : undefined
+    const next = index + 1 < this.source.totalCount() ?
+      this.displayedRows.get(this.source.getData(index + 1))?.paper : undefined
+    const adjacent = previous ?? next
+    if (adjacent !== undefined) row.paper.join(adjacent)
+    if (previous !== undefined && next !== undefined) this.alignPaper()
   }
 
   private detachRow(row: ReaderContinuousRowPresentation): void {
@@ -995,6 +1044,22 @@ struct ReaderContinuousList {
     row.height = horizontal ? this.viewHeight : previous || next ? Math.max(this.viewHeight, extent) : extent
     row.rotated = this.rotates(index)
     row.cell = cell
+    if (this.paperEnabled) {
+      const strip = row.paper ?? new ReaderPaperStrip()
+      strip.index = previous ? 0 : next ? this.source.totalCount() - 1 : index + this.leadingCatalogRows
+      strip.width = row.width
+      strip.height = row.height
+      strip.horizontal = horizontal
+      strip.rtl = this.rtl()
+      strip.margin = horizontal ? 0 : (this.viewWidth - row.width) / 2
+      // The last strip also covers unused space in a short List. No
+      // padding, extra ListItem or change to getItemRect / scroll range.
+      strip.gap = strip.index + 1 === this.source.totalCount() ? this.viewportExtent() :
+        normalizedReaderPageGap(this.pageGap)
+      row.paper = strip
+    } else {
+      row.paper = undefined
+    }
   }
 
   private nativeKeys(): string[] {
@@ -1007,6 +1072,9 @@ struct ReaderContinuousList {
   @Builder
   private Continuation(row: ReaderContinuousRowPresentation) {
     Stack() {
+      if (row.paper !== undefined) {
+        ReaderPaperLayer({ effects: this.imageEffects, sheet: row.paper.sheet(this.raisedPaper()) })
+      }
       if (row.continuationFailed) {
         ReaderFailurePanel({
           page: 1, catalog: true, compact: true, retryEnabled: this.active,
@@ -1034,7 +1102,7 @@ struct ReaderContinuousList {
       imagePressFeedback: this.imagePressFeedback,
       ignoreHeldTap: this.ignoreHeldTap,
       doubleTapEnabled: this.doubleTapEnabled, doubleTapIntervalMs: this.doubleTapIntervalMs,
-      snapshot: row.cell,
+      snapshot: row.cell, paper: row.paper, raised: this.raisedPaper(),
       entryTransition: this.entryTransition,
       entryPosition: this.entryPosition?.key === key ? this.entryPosition : null,
       waitingForEntryAnchor: this.waitingForEntryAnchor(key),
@@ -1126,7 +1194,10 @@ struct ReaderContinuousList {
         this.RenderRow(this.rowPresentation(key))
       }, (key: string): string => readerElementKey(key))
     }
-    .width('100%').height('100%').cachedCount(this.renderCacheDepth)
+    .width('100%').height('100%')
+    // A cached row can still own visible fibers after its body has left
+    // the clip. Keep the session's native depth and request window intact.
+    .cachedCount(this.renderCacheDepth, this.paperEnabled && normalizedReaderPageGap(this.pageGap) > 0)
     .listDirection(this.renderHorizontal ? Axis.Horizontal : Axis.Vertical)
     .direction(this.renderHorizontal ? this.renderRtl ? Direction.Rtl : Direction.Ltr : Direction.Auto)
     .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
@@ -1153,7 +1224,7 @@ struct ReaderContinuousList {
       this.scheduleMeasure()
     })
     .onScrollIndex((start: number, end: number): void => {
-      this.first = start
+      this.rememberFirst(start)
       this.last = end
       this.scheduleMeasure()
     })
@@ -1183,6 +1254,8 @@ struct ReaderContinuousList {
 
 @ComponentV2
 struct ReaderContinuousCell {
+  @Param paper: ReaderPaperStrip | undefined = undefined
+  @Param raised: ReaderPaperStrip | undefined = undefined
   @Param loadingInk: ResourceColor = Color.White
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
@@ -1293,6 +1366,13 @@ struct ReaderContinuousCell {
     }
   }
 
+  @Builder
+  private PendingPaper() {
+    if (this.paper !== undefined) {
+      ReaderPaperLayer({ effects: this.imageEffects, sheet: this.paper.sheet(this.raised, this.rotateClockwise) })
+    }
+  }
+
   build() {
     if (this.snapshot.frames[0]?.asset.phase === 'suppressed' && this.snapshot.frames[0].asset.notice !== null) {
       Stack() {
@@ -1306,6 +1386,7 @@ struct ReaderContinuousCell {
           })
         }, (frame: ReaderPagedFrame): string =>
           readerElementKey(`${frame.slotId}:${frame.asset.assetRequestId}`))
+        this.PendingPaper()
       }.width(this.imageWidth).height(this.imageHeight).id(`rkit-continuous-page-${this.snapshot.displayIndex}`)
         .onTouch((event: TouchEvent): void => { this.terminalTouch(event) })
         .gesture(TapGesture({ count: 1 }).onAction((event?: GestureEvent): void => { this.terminalTap(event) }))
@@ -1320,6 +1401,7 @@ struct ReaderContinuousCell {
           })
         }, (frame: ReaderPagedFrame): string =>
           readerElementKey(`${frame.slotId}:${frame.asset.assetRequestId}`))
+        this.PendingPaper()
       }.width(this.imageWidth).height(this.imageHeight).id(`rkit-continuous-page-${this.snapshot.displayIndex}`)
         .onTouch((event: TouchEvent): void => { this.terminalTouch(event) })
         .gesture(TapGesture({ count: 1 }).onAction((event?: GestureEvent): void => { this.terminalTap(event) }))
@@ -1327,6 +1409,7 @@ struct ReaderContinuousCell {
       Stack() {
         ForEach(this.snapshot.frames, (frame: ReaderPagedFrame) => {
           ReaderContinuousZoomImage({
+            paper: this.imagePresentation().pixels ? this.paper : undefined, raised: this.raised,
             imageInterpolation: this.imageInterpolation, imageEffects: this.imageEffects,
             imagePressFeedback: this.imagePressFeedback,
             ignoreHeldTap: this.ignoreHeldTap,
@@ -1348,6 +1431,9 @@ struct ReaderContinuousCell {
             .onDisAppear((): void => { this.onRetired(frame.slotId, frame.asset.assetRequestId) })
         }, (frame: ReaderPagedFrame): string =>
           readerElementKey(`${frame.slotId}`))
+        if (!this.imagePresentation().pixels || this.snapshot.frames.length === 0) {
+          this.PendingPaper()
+        }
         ReaderImagePlaceholder({ loadingInk: this.loadingInk, presentation: this.imagePresentation(),
           frame: this.snapshot.frames[0] ?? null,
           entryTransition: this.entryTransition }).zIndex(2)

@@ -1,6 +1,7 @@
 import { hasSplitWideSeam, normalizedReaderPageGap, pagedTransitionOffset } from './ReaderPageGap'
 import { FrameCallback, UIUtils } from '@kit.ArkUI'
 import { ReaderImagePressFeedback } from './ReaderTapSequence'
+import { ReaderEmptyPaper } from './ReaderPaperSheet'
 import { ReaderImageEffects } from './ReaderImageEffects'
 import { ReaderPagedSnapshot, ReaderFragment, ReaderPagedFrame, ReaderPagedItemSnapshot } from '@reader-kit/core'
 import { ReaderPagedViewport } from './ReaderPagedViewport'
@@ -248,8 +249,11 @@ export struct ReaderPagerSurface {
           onRetry: this.onRetry, onNoticeAction: this.onNoticeAction,
           onTap: this.onTap, onImageLongPress: this.onImageLongPress,
         })
-      } else if (this.snapshot.phase === 'idle' || this.snapshot.phase === 'catalog') {
-        LoadingProgress().width(32).height(32)
+      } else {
+        ReaderEmptyPaper({ effects: this.imageEffects })
+        if (this.snapshot.phase === 'idle' || this.snapshot.phase === 'catalog') {
+          LoadingProgress().width(32).height(32)
+        }
       }
     }
     .width('100%').height('100%').clip(true)
@@ -346,7 +350,13 @@ struct ReaderNativePager {
   @Monitor('pageGap')
   updateSpacing(): void {
     this.clearOffsets()
-    this.mixedGaps = normalizedReaderPageGap(this.pageGap) > 0 && hasSplitWideSeam(this.snapshot.pagerKeys)
+    const keys = this.snapshot.pagerKeys
+    this.mixedGaps = normalizedReaderPageGap(this.pageGap) > 0 && hasSplitWideSeam(keys)
+  }
+
+  @Computed
+  private get nativeGap(): number {
+    return this.mixedGaps ? 0 : normalizedReaderPageGap(this.pageGap)
   }
 
   // Native spacing would clip the incoming half before it could be pulled back
@@ -666,6 +676,8 @@ struct ReaderNativePager {
           imageScaleType: this.imageScaleType, zoomStart: this.zoomStart,
           viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight,
           snapshot: item.snapshot, turnOffset: item.turnOffset,
+          paperGap: this.nativeGap,
+          lastPage: item.snapshot.displayIndex === this.snapshot.pagerKeys.length - 1,
           entryTransition: item.selected ? this.entryTransition : null,
           selected: item.selected,
           active: this.active && !this.moving && item.selected,
@@ -700,7 +712,7 @@ struct ReaderNativePager {
       }, (item: ReaderPagerRenderItem): string => readerElementKey(item.nativeKey))
     }
     .index(this.snapshot.pagerIndex)
-    .itemSpace(this.mixedGaps ? 0 : normalizedReaderPageGap(this.pageGap))
+    .itemSpace(this.nativeGap)
     .onContentDidScroll(this.mixedGaps ? this.scrollItem : undefined)
     .vertical(this.snapshot.policy.pagingAxis === 'vertical')
     .direction(this.snapshot.policy.pagingAxis !== 'vertical' && this.snapshot.policy.direction === 'rtl' ?
@@ -755,6 +767,7 @@ struct ReaderNativePager {
     // (E078). Reuse the same feedback only during this measurement handoff;
     // never invent viewport dimensions or cover already drawable page pixels.
     if (this.viewportWidth <= 1 || this.viewportHeight <= 1) {
+      ReaderEmptyPaper({ effects: this.imageEffects })
       ReaderImagePlaceholder({
         loadingInk: this.loadingInk,
         presentation: new ReaderImagePresentation(this.snapshot.frames[0] ?? null, '', this.entryTransition),

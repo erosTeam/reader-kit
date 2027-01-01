@@ -1,4 +1,5 @@
-import { ReaderImageEffects, ReaderImageEffectsLayer } from './ReaderImageEffects'
+import { ReaderPaperLayer, ReaderPaperStrip } from './ReaderPaperSheet'
+import { ReaderImageEffects, usesFullscreenPaperTexture } from './ReaderImageEffects'
 import { ReaderPagedFrame, ReaderFragment, ReaderViewportGeometry, ReaderViewportTransform } from '@reader-kit/core'
 import { ReaderPagedDecode, ReaderPagedImage } from './ReaderPagedViewport'
 import { ReaderImagePressFeedback, READER_DOUBLE_TAP_ZOOM_DURATION_MS, READER_IMAGE_LONG_PRESS_MS, ReaderTapSequence } from './ReaderTapSequence'
@@ -11,6 +12,8 @@ import { readerRetainedFrame } from './ReaderRetainedFrame'
 /** Image interaction only. The parent List owns scrolling, stacking and visible-position reporting. */
 @ComponentV2
 export struct ReaderContinuousZoomImage {
+  @Param paper: ReaderPaperStrip | undefined = undefined
+  @Param raised: ReaderPaperStrip | undefined = undefined
   @Param imageEffects: ReaderImageEffects = new ReaderImageEffects()
   @Param imageInterpolation: ImageInterpolation = ImageInterpolation.Low
   @Param imagePressFeedback: ReaderImagePressFeedback | null = null
@@ -61,6 +64,15 @@ export struct ReaderContinuousZoomImage {
       if (this.tapIdentity === this.tapOwnerIdentity()) this.doubleTapAt(point.x, point.y)
     })
   private lastZoomResetSerial: number = 0
+
+  // Only neighbouring clips read this copy. The raised sheet and both
+  // image variants below consume the very same imageTransform.
+  @Monitor('imageTransform', 'paper', 'imageEffects')
+  private syncPaperMotion(): void {
+    if (this.paper !== undefined && usesFullscreenPaperTexture(this.imageEffects)) {
+      this.paper.motion = this.imageTransform
+    }
+  }
 
   @Monitor('doubleTapEnabled', 'doubleTapIntervalMs')
   onTapPreferenceChanged(): void { this.tapArbiter.cancel() }
@@ -205,11 +217,15 @@ export struct ReaderContinuousZoomImage {
     this.animating = true
     // A zero-duration animation still flushes pending layout on ArkUI. Start
     // this transaction only for a real double tap, never for a new List row.
+    // Publish the raised strip before the transaction so neighbouring
+    // clips animate with the image. Legacy hosts keep the original timing.
+    const hasPaper = this.paper !== undefined
+    if (hasPaper) this.publishLock()
     this.getUIContext().animateTo({ duration: READER_DOUBLE_TAP_ZOOM_DURATION_MS, curve: Curve.FastOutSlowIn }, (): void => {
       this.imageTransform = target === 1 ? new ReaderViewportTransform() : this.imageTransform.zoom(geometry, target,
         x, y)
     })
-    this.publishLock()
+    if (!hasPaper) this.publishLock()
     this.publishZoomed()
     this.animationTimer = setTimeout((): void => {
       this.animationTimer = 0
@@ -324,6 +340,10 @@ export struct ReaderContinuousZoomImage {
           .scale({ x: this.imageTransform.scale, y: this.imageTransform.scale })
           .translate({ x: this.imageTransform.x, y: this.imageTransform.y })
           .zIndex(!this.imageEffects.hdrBrightness && this.frame.asset.phase === 'displayed' ? 1 : 0)
+      }
+      if (this.paper !== undefined && usesFullscreenPaperTexture(this.imageEffects)) {
+        ReaderPaperLayer({ effects: this.imageEffects,
+          sheet: this.paper.sheet(this.raised, this.rotateClockwise, this.imageTransform) })
       }
     }
     .width('100%').height('100%')

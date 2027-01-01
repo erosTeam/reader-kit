@@ -41,7 +41,7 @@ function fixture(width = 400, height = 2400) {
   return { frame, state, transition }
 }
 const List = evaluate(`export class List { ${methods('ReaderContinuousSurface', 'ReaderContinuousList',
-  ['imageTap', 'imageAspectRatio', 'refreshEntryPosition', 'rotates', 'imageIdentity', 'invalidatePosition', 'schedulePosition', 'aboutToDisappear', 'autoScrollFrames', 'stopAutoScrollFrames', 'onSnapshotChanged', 'nativeKeys', 'onImageLock', 'onRowGeometry', 'refreshEntryAnchorGeometry', 'waitingForEntryAnchor', 'releasePosition'])} }`, {}, {
+  ['imageTap', 'imageAspectRatio', 'refreshEntryPosition', 'rotates', 'imageIdentity', 'invalidatePosition', 'schedulePosition', 'aboutToDisappear', 'autoScrollFrames', 'stopAutoScrollFrames', 'onSnapshotChanged', 'rememberFirst', 'nativeKeys', 'onImageLock', 'onRowGeometry', 'refreshEntryAnchorGeometry', 'waitingForEntryAnchor', 'releasePosition'])} }`, {}, {
   ReaderContinuousEntryPosition: Position, clearTimeout() {}, setTimeout: callback => { callback(); return 1 },
   ReaderContinuousAfterLayout: class { constructor(action) { this.action = action } },
   readerPolicyRotatesPage: core.readerPolicyRotatesPage,

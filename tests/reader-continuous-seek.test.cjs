@@ -100,7 +100,7 @@ async function fixture({ start = 3, previous = false, heights = [250, 300, 1000,
       'itemStart', 'itemExtent', 'imageAspectRatio', 'imageExtent', 'imageWidth', 'imageHeight', 'rotates',
       'nativeKeys', 'onSnapshotChanged', 'updateListOptions', 'updateRowPresentations', 'invalidatePosition', 'releasePosition', 'schedulePosition',
       'moveViewport', 'viewportTurnDistance', 'scrollOffset',
-      'scheduleMeasure', 'measuredPosition', 'rememberContinuation', 'onRowGeometry', 'refreshEntryPosition',
+      'rememberFirst', 'scheduleMeasure', 'measuredPosition', 'rememberContinuation', 'onRowGeometry', 'refreshEntryPosition',
       'refreshEntryAnchorGeometry', 'waitingForEntryAnchor'])}
     willScroll(offset, state, source) { (${listCallback('onWillScroll', 'onDidScroll')})(offset, state, source) }
     didScroll(offset, state) { (${listCallback('onDidScroll', 'onScrollStop')})(offset, state) }

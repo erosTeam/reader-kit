@@ -1,4 +1,4 @@
-import { ReaderImageEffects, READER_PAPER_TEXTURE_TILE_SIZE, usesFullscreenPaperTexture } from './ReaderImageEffects'
+import { ReaderImageEffects, usesFullscreenPaperTexture } from './ReaderImageEffects'
 import { ReaderImagePressFeedback } from './ReaderTapSequence'
 import { ReaderChromeAppearance, DEFAULT_READER_CHROME_APPEARANCE } from './ReaderChromeAppearance'
 import { ReaderSystemBarController } from './ReaderSystemBarController'
@@ -1601,15 +1601,6 @@ export struct ReaderSurface {
               this.session.reportVisible(selection, slot, request, fragment)
             },
           })
-        }
-        // Snapshot the same fixed fibers the reader sees, above inverted pages
-        // and below the error, status, preview and chrome siblings.
-        if (usesFullscreenPaperTexture(this.imageEffects) && this.imageEffects.paperTexture !== undefined) {
-          Column() {}.width('100%').height('100%')
-            .backgroundImage(this.imageEffects.paperTexture, ImageRepeat.XY)
-            .backgroundImageSize({ width: READER_PAPER_TEXTURE_TILE_SIZE, height: READER_PAPER_TEXTURE_TILE_SIZE })
-            .opacity(this.imageEffects.paperTextureOpacity)
-            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         }
         }.width('100%').height('100%').opacity(this.contentOpacity).id('rkit-image-focus-source')
       }

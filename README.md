@@ -97,15 +97,38 @@ and applies inversion on the outer image layer.
 present. Only the static canvas uses offscreen MODULATE for paper. Its host
 color resource stays theme-aware and black stays black. Page inversion precedes
 paper tone, then grayscale applies to both page and canvas. Tint and dimming
-remain page-local. One fixed fiber layer repeats every
-`READER_PAPER_TEXTURE_TILE_SIZE` (192 vp) across pages and gaps, including the
-long-press snapshot, below catalog errors, host status, tap zones and chrome.
-It takes no input and never changes image requests, storage, processing or export.
+remain page-local. Fibers are drawn after these effects, once per visible pixel,
+including margins and gaps. A second pass over a retained image or HDR layer
+would darken the texture. Both layouts draw inside `rkit-image-focus-source`
+so the long-press snapshot includes the visible fibers and excludes catalog
+errors, host status, tap zones and chrome.
+
+The grid repeats every `READER_PAPER_TEXTURE_TILE_SIZE` (192 vp before zoom).
+Each Swiper item covers its native slot and trailing item space. With split
+halves in the same Swiper, native spacing is zero. Each translating cell
+fills only its own displacement at the seam and offsets the grid by the
+same amount. Clearing the turn leaves flush sheets. Complementary halves
+of one split page never separate.
+The grid follows the row's scale, layout anchor and pan. When a spread mixes
+orientations, split the grid at the transformed cell boundary and rotate
+only the wide page's fibers inside the row transform.
+
+Each continuous List row carries its image, webtoon margins and trailing
+gap on one grid. Adjacent rows use the same tile phase at rest.
+Reflow joins strips in both directions from the locked
+or first visible key so earlier estimates and chapter changes cannot move
+its fibers. Cell notices and failures sit below fibers. The raised image
+takes over the area it covers from neighbouring rows during zoom.
+The List retains its native spacing, measured
+row sizes and scroll coordinates. Only an empty or unmeasured container
+uses placeholder paper. Never overlay a stationary texture on a live page.
+Paper takes no input and never changes image requests, storage, processing
+or export.
 
 Hosts omitting `paperToneColor` retain per-image fibers with their original
 crop, rotation, zoom and inversion behavior. A missing texture or nonpositive
-opacity disables paper rendering. Standalone viewport consumers should omit
-`paperToneColor` unless their own surface supplies the shared backdrop and fibers.
+opacity disables fibers. Standalone consumers that draw their own texture
+should omit the kit texture to avoid double coverage.
 
 Before a product edit, recover the existing user behavior independently of the
 patch, then trace the changed owner, callers, writers, async callbacks, parent

@@ -1,3 +1,4 @@
+import { ReaderPaperLayer, ReaderPaperSheet } from './ReaderPaperSheet'
 import { image } from '@kit.ImageKit'
 import { ReaderImageEffects, ReaderImageEffectOverlays, ReaderImageColorModifier,
   READER_PAPER_TEXTURE_TILE_SIZE, usesFullscreenPaperTexture } from './ReaderImageEffects'
@@ -171,6 +172,8 @@ export struct ReaderPagedViewport {
   @Param imagePressFeedback: ReaderImagePressFeedback | null = null
   @Param pageGap: number = 0
   @Param turnOffset: number = 0
+  @Param paperGap: number = 0
+  @Param lastPage: boolean = true
   @Param fitPagedImageDecode: boolean = false
   @Param imageScaleType: number = 1
   @Param zoomStart: number = 1
@@ -684,7 +687,8 @@ export struct ReaderPagedViewport {
     return ReaderEntryGeometryGate.ready(this.snapshot.frames)
   }
 
-  build() {
+  @Builder
+  private ClippedPage() {
     Stack() {
       ReaderOriginalBounds({
         ratio: this.measuredPageRatio ?? this.joinedRatio, restingPan: this.restingPan, contentId: this.contentId(),
@@ -756,6 +760,68 @@ export struct ReaderPagedViewport {
     .alignContent(Alignment.Center)
     .width('100%').height('100%')
     .clip(true)
+  }
+
+  @Computed
+  private get separatePaper(): boolean {
+    const frames = this.snapshot.frames
+    return frames.length === 2 &&
+      rotatedFrame(frames[0], this.snapshot.policy) !== rotatedFrame(frames[1], this.snapshot.policy)
+  }
+
+  private pagePaper(second: boolean = false): ReaderPaperSheet {
+    const index = this.snapshot.displayIndex
+    const vertical = this.snapshot.policy.pagingAxis === 'vertical'
+    const rtl = !vertical && this.snapshot.policy.direction === 'rtl'
+    const w = this.viewportWidth
+    const h = this.viewportHeight
+    const extent = vertical ? h : w
+    // A mixed turn moves the image inside a flush Swiper slot. Invert that
+    // displacement at BOTH clip edges (negative insets trim the far side).
+    // Each side fills only its own displacement, even between scroll callbacks.
+    const shift = rtl ? -this.turnOffset : this.turnOffset
+    const before = (index === 0 ? extent : 0) + shift
+    const after = (this.lastPage ? extent : this.paperGap) - shift
+    const origin = index * (extent + this.paperGap) * (rtl ? -1 : 1) + this.turnOffset
+    // ReaderOriginalBounds places the row at pageStart + restingPan.
+    // rowTransform subtracts that layout offset, so zoomState is the net
+    // translation, including when endPan moves the offset back into layout.
+    const motion = new ReaderViewportTransform(this.rowTransform.scale, this.zoomState.x, this.zoomState.y)
+    const frame = this.snapshot.frames[second ? 1 : 0]
+    const rotated = frame !== undefined && rotatedFrame(frame, this.snapshot.policy)
+    let left = vertical ? 0 : rtl ? after : before
+    let right = vertical ? 0 : rtl ? before : after
+    if (this.separatePaper) {
+      // Row is LTR even in RTL books. Rotated cells bypass native joinedRatio
+      // and splitBounds. Match their fitted widths or bisect equal slots' gap.
+      // Clip in screen coordinates, keeping the same uncut grid under pan.
+      const delta = this.equalSlots() ? 0 : this.frameHeight() *
+        (readerPagedFrameAspectRatio(this.snapshot.frames[0], this.snapshot.policy) - this.totalRatio() / 2)
+      const seam = Math.max(-left, Math.min(w + right, w / 2 + motion.x + motion.scale * delta))
+      if (second) left = -seam
+      else right = seam - w
+    }
+    const g = this.pageGeometry
+    const base = motion.scale / this.zoomState.scale
+    const extra = 2 * Math.max(before, after)
+    const minWidth = (Math.max(w, g.contentWidth + 2 * Math.abs(g.contentCenterX)) + (vertical ? 0 : extra)) / base
+    const minHeight = (Math.max(h, g.contentHeight) + (vertical ? extra : 0)) / base
+    return new ReaderPaperSheet(w, h, motion, rotated,
+      left, vertical ? before : 0, right, vertical ? after : 0,
+      vertical ? 0 : origin, vertical ? origin : 0, minWidth, minHeight)
+  }
+
+  build() {
+    Stack() {
+      this.ClippedPage()
+      if (this.viewportWidth > 1 && this.viewportHeight > 1 && usesFullscreenPaperTexture(this.imageEffects)) {
+        ReaderPaperLayer({ effects: this.imageEffects, sheet: this.pagePaper() })
+        if (this.separatePaper) {
+          ReaderPaperLayer({ effects: this.imageEffects, sheet: this.pagePaper(true) })
+        }
+      }
+    }
+    .width('100%').height('100%')
     .translate({ x: this.snapshot.policy.pagingAxis === 'vertical' ? 0 : this.turnOffset,
       y: this.snapshot.policy.pagingAxis === 'vertical' ? this.turnOffset : 0 })
     .id(this.selected ? 'rkit-image-viewport' : `rkit-cached-viewport-${this.snapshot.displayIndex}`)
